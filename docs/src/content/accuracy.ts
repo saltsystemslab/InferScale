@@ -35,11 +35,11 @@ export const accuracy: readonly ModelAccuracy[] = [
     model: 'Mistral-7B',
     rows: [
       { method: 'InferScale', window: 0, scores: [54.03, 55.13, 52.84, 37.22] },
-      { method: 'InferScale', window: 5, scores: [56.04, 57.6, 58.09, 56.45] },
+      { method: 'InferScale', window: 5, scores: [56.04, 57.6, 58.09, 56.5] },
       {
         method: 'InferScale',
         window: 20,
-        scores: [53.96, 55.97, 56.95, 58.24],
+        scores: [53.96, 55.97, 56.95, 58.35],
       },
       { method: 'InferScale', window: 50, scores: [55.78, 56.49, 58.7, 58.3] },
       { method: 'Mem0', scores: [61.3, 63.96, 65.0, 64.35] },

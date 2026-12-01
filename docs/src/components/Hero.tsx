@@ -8,10 +8,10 @@ import { ArrowRightIcon, GitHubIcon, PaperIcon } from './Icons'
 // The headline numbers from the paper's abstract.
 const stats: { value: string; label: ReactNode }[] = [
   {
-    value: '3.6-4.8×',
+    value: '1.7-2.2×',
     label: (
       <>
-        faster TTFT than Mem0 at <i>k=50</i>
+        faster query-to-first-token than Mem0 at <i>k=50</i>
       </>
     ),
   },
@@ -77,7 +77,7 @@ export function Hero() {
         src={raceGif}
         width={960}
         height={480}
-        alt="Side-by-side replay of one LoCoMo question: InferScale streams its first token after 18 ms, while Mem0 prefills until its first token at 174 ms."
+        alt="Side-by-side replay of one LoCoMo question: InferScale streams its first token after 18 ms, while Mem0 prefills until its first token at 79 ms."
         caption={
           <>
             LoCoMo question answered by InferScale (<i>k</i> = 100, <i>w</i> = 50) and Mem0 (

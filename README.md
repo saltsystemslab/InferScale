@@ -118,8 +118,8 @@ Judged LoCoMo accuracy (%), micro-averaged over the 1,540 answerable questions.
 | Method | `k=5` | `k=10` | `k=20` | `k=50` |
 | --- | ---: | ---: | ---: | ---: |
 | InferScale (`w=0`) | 54.03 | 55.13 | 52.84 | 37.22 |
-| InferScale (`w=5`) | 56.04 | 57.60 | 58.09 | 56.45 |
-| InferScale (`w=20`) | 53.96 | 55.97 | 56.95 | 58.24 |
+| InferScale (`w=5`) | 56.04 | 57.60 | 58.09 | 56.50 |
+| InferScale (`w=20`) | 53.96 | 55.97 | 56.95 | 58.35 |
 | InferScale (`w=50`) | 55.78 | 56.49 | 58.70 | 58.30 |
 | Mem0 | 61.30 | 63.96 | 65.00 | 64.35 |
 </details>
@@ -136,26 +136,22 @@ Judged LoCoMo accuracy (%), micro-averaged over the 1,540 answerable questions.
 | Mem0 | 60.06 | 63.64 | 65.13 | 64.61 |
 </details>
 
-Encoding each fact in isolation (`w=0`) trails Mem0 and degrades as more facts are retrieved, from 62.2% to 53.8% on Llama and, most steeply, 54.0% to 37.2% on Mistral as `k` grows from 5 to 50.
-
-A context window reverses this: with `w>=20`, accuracy is flat-to-rising in `k` and comes within a few points of Mem0 (on Llama, 60.3% vs. 63.3% at `k=50`) while often exceeding it at small `k`.
-
 
 ### Serving throughput
 
 ![Serving throughput for InferScale and Mem0 across three models](figures/paper/serving-throughput.png)
 
-InferScale's throughput scales near-linearly with the number of concurrent users, while Mem0 saturates early.
+InferScale's throughput keeps rising with the number of concurrent users, while Mem0 saturates early.
 
 ### Memory footprint and CPU offload
 
-Average per-conversation storage footprint in decimal MB.
+Median per-conversation storage footprint in decimal MB.
 
-| Model | Jasper GPU | Fact-ID map CPU | Fact KVs GPU |
+| Model | Jasper GPU | Fact-ID map GPU | Fact KVs GPU |
 | --- | ---: | ---: | ---: |
-| Llama-3.1-8B | 13.50 | 7.97 | 4,796.67 |
-| Mistral-7B v0.3 | 13.50 | 3.02 | 2,257.44 |
-| Qwen2.5-7B | 13.50 | 6.48 | 1,780.10 |
+| Llama-3.1-8B | 13.50 | 0.052 | 5,225.97 |
+| Mistral-7B v0.3 | 13.50 | 0.019 | 2,410.15 |
+| Qwen2.5-7B | 13.50 | 0.046 | 1,869.64 |
 
 ## Citation
 

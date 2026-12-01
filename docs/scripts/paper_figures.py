@@ -5,45 +5,37 @@
 
 from __future__ import annotations
 
-import io
-import tarfile
 import urllib.request
 from pathlib import Path
 
 import pymupdf
 
-ARXIV_SOURCE = "https://arxiv.org/e-print/2607.27090v2"
-OUTPUT_DIR = Path(__file__).resolve().parent.parent / "src" / "assets" / "paper"
+REPO = Path(__file__).resolve().parents[2]
 
-FIGURES = {
-    "inferscale_pipeline_overview.pdf": "overview.svg",
-    "saltmem_arch.pdf": "architecture.svg",
-    "rope_encoding_example.pdf": "rope-encoding.svg",
-}
-
-TAG = "NOVEL"
-
-BAR_COLOR = (224, 165, 58)
-
-RECOLOR = {
-    "overview.svg": {
-        'fill="#fbf4e3"': 'fill="#ffffff"',
-        'stroke="#c9ad6a"': 'stroke="#c7ccd3"',
+PARAMETERS = {
+    "paper": "https://arxiv.org/pdf/2607.27090v3",
+    "figures": {
+        "GPU-resident serving path": "docs/src/assets/paper/overview.svg",
+        "Context-Window Encoding and Chunked RoPE": "docs/src/assets/paper/rope-encoding.svg",
+        "Median serving latency on": "figures/paper/serving-latency.png",
+        "Engine batch throughput on": "figures/paper/serving-throughput.png",
     },
+    "margin": 4,
+    "raster_width": 1650,
 }
 
 
 def main() -> None:
-    archive = download(ARXIV_SOURCE)
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
-        for source, target in FIGURES.items():
-            member = tar.extractfile(source)
-            if member is None:
-                raise SystemExit(f"{source} is not a file in {ARXIV_SOURCE}")
-            svg = recolor(figure_svg(member.read()), RECOLOR.get(target, {}))
-            (OUTPUT_DIR / target).write_text(svg, encoding="utf-8")
-            print(f"wrote {OUTPUT_DIR / target}")
+    paper = download(PARAMETERS["paper"])
+    for caption, target in PARAMETERS["figures"].items():
+        with pymupdf.open(stream=paper, filetype="pdf") as doc:
+            page, box = locate(doc, caption)
+            output = REPO / target
+            if output.suffix == ".svg":
+                output.write_text(vector(page, box), encoding="utf-8")
+            else:
+                output.write_bytes(raster(page, box))
+            print(f"wrote {output}")
 
 
 def download(url: str) -> bytes:
@@ -52,73 +44,58 @@ def download(url: str) -> bytes:
         return response.read()
 
 
-def figure_svg(pdf: bytes) -> str:
-    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
-        page = doc[0]
-        remove_tags(page)
-        remove_bars(page)
-        fit_to_content(page)
-        return page.get_svg_image(text_as_path=True)
+def locate(doc: pymupdf.Document, caption: str) -> tuple[pymupdf.Page, pymupdf.Rect]:
+    for page in doc:
+        for box, text in captions(page):
+            if caption in text:
+                return page, figure_box(page, box)
+    raise SystemExit(f"no figure caption contains {caption!r}")
 
 
-def fit_to_content(page: pymupdf.Page, margin: float = 1.0) -> None:
-    content = page.rect
-    for drawing in page.get_drawings():
-        content |= drawing["rect"]
-    for x0, y0, x1, y1, *_ in page.get_text("blocks"):
-        content |= pymupdf.Rect(x0, y0, x1, y1)
-    if content != page.rect:
-        box = content + (-margin, -margin, margin, margin)
-        page.set_mediabox(box * ~page.transformation_matrix)
+def captions(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, str]]:
+    found = []
+    for x0, y0, x1, y1, text, *_ in page.get_text("blocks"):
+        text = " ".join(text.split())
+        if text.startswith(("Figure ", "Table ")):
+            found.append((pymupdf.Rect(x0, y0, x1, y1), text))
+    return found
 
 
-def remove_tags(page: pymupdf.Page) -> None:
-    words = page.search_for(TAG)
-    if not words:
-        return
-    filled = [drawing["rect"] for drawing in page.get_drawings() if drawing["fill"]]
-    for word in words:
-        around = [rect for rect in filled if rect.contains(word)]
-        pill = min(around, key=lambda rect: rect.get_area())
-        page.add_redact_annot(pill + (-0.5, -0.5, 0.5, 0.5), fill=False)
+def figure_box(page: pymupdf.Page, caption: pymupdf.Rect) -> pymupdf.Rect:
+    margin = PARAMETERS["margin"]
+    above = pymupdf.Rect(caption.x0 - margin, page.rect.y0, caption.x1 + margin, caption.y0)
+    if any(above.contains(other) for other, _ in captions(page)):
+        raise SystemExit(f"page {page.number + 1}: another float sits above the figure")
+    marks = [drawing["rect"] for drawing in page.get_drawings()]
+    marks += [pymupdf.Rect(word[:4]) for word in page.get_text("words")]
+    box = pymupdf.Rect()
+    for mark in marks:
+        if above.contains(mark):
+            box |= mark
+    return box + (-margin, -margin, margin, margin)
+
+
+def vector(page: pymupdf.Page, box: pymupdf.Rect) -> str:
+    sheet = page.rect
+    for strip in (
+        pymupdf.Rect(sheet.x0, sheet.y0, sheet.x1, box.y0),
+        pymupdf.Rect(sheet.x0, box.y1, sheet.x1, sheet.y1),
+        pymupdf.Rect(sheet.x0, box.y0, box.x0, box.y1),
+        pymupdf.Rect(box.x1, box.y0, sheet.x1, box.y1),
+    ):
+        page.add_redact_annot(strip, fill=False)
     page.apply_redactions(
         images=pymupdf.PDF_REDACT_IMAGE_NONE,
-        graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
+        graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED,
     )
-    if page.search_for(TAG):
-        raise SystemExit(f"{TAG} tags remain after redaction")
+    page.set_cropbox(box)
+    return page.get_svg_image(text_as_path=True)
 
 
-def remove_bars(page: pymupdf.Page) -> None:
-    bars = find_bars(page)
-    if not bars:
-        return
-    for bar in bars:
-        page.add_redact_annot(bar + (-0.5, -0.5, 0.5, 0.5), fill=False)
-    page.apply_redactions(
-        images=pymupdf.PDF_REDACT_IMAGE_NONE,
-        graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
-        text=pymupdf.PDF_REDACT_TEXT_NONE,
-    )
-    if find_bars(page):
-        raise SystemExit("bars remain after redaction")
-
-
-def find_bars(page: pymupdf.Page) -> list[pymupdf.Rect]:
-    return [
-        drawing["rect"]
-        for drawing in page.get_drawings()
-        if drawing["fill"] and tuple(round(c * 255) for c in drawing["fill"]) == BAR_COLOR
-    ]
-
-
-def recolor(svg: str, swaps: dict[str, str]) -> str:
-    for old, new in swaps.items():
-        count = svg.count(old)
-        if count != 1:
-            raise SystemExit(f"expected one {old} in the figure, found {count}")
-        svg = svg.replace(old, new)
-    return svg
+def raster(page: pymupdf.Page, box: pymupdf.Rect) -> bytes:
+    page.set_cropbox(box)
+    zoom = PARAMETERS["raster_width"] / box.width
+    return page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
 
 
 if __name__ == "__main__":

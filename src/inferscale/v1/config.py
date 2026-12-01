@@ -68,7 +68,7 @@ class InferScaleConfig:
     model: str
     top_k: int = 10
     context_window: int = field(default=0, kw_only=True)
-    vector_backend: str = field(default=_EXACT_RETRIEVAL, kw_only=True)
+    vector_backend: str = field(default=_JASPER_RETRIEVAL, kw_only=True)
     engine: EngineConfig = field(default_factory=EngineConfig)
     kv: KVConfig = field(default_factory=KVConfig)
     index: JasperIndexConfig = field(default_factory=JasperIndexConfig)

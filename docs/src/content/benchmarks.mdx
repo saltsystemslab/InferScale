@@ -12,8 +12,7 @@ Each memory benchmark provides the model its retrieved Mem0 facts in one of thre
   <Definition term="lmcache-blend">LMCache CacheBlend: each fact's cached KV is reused at its position in the prompt, and a fraction of the tokens is recomputed.</Definition>
 </Definitions>
 
-Run every script from the repository root after the [installation](#installation).
-Each one takes no arguments and runs a fixed launch file under <RepoFile path="configs/launch/" />, so edit that JSON to change what runs.
+Run these scripts from the repository root after the [installation](#installation).
 
 ### Memory QA and throughput
 
@@ -60,7 +59,7 @@ bash scripts/judge.sh
 
 ### Run outputs
 
-Each run writes to `${BENCHMARK_RESULTS_ROOT}/<run-id>/`, where the run id encodes the swept axes:
+Each run writes to `${BENCHMARK_RESULTS_ROOT}/<run-id>/`:
 
 <Definitions>
   <Definition term="kv-injection">`<model>-kv-mem0-jasper10-k<topk>-s<window>-<stamp>`</Definition>

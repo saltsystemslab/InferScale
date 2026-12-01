@@ -7,9 +7,9 @@ import { Figure } from '../components/Figure'
 Memory systems such as *Mem0* retrieve relevant facts and paste them into the prompt, so the serving engine prefills the same **text** again on every request.
 **Time-to-first-token (TTFT)** then grows with the retrieval budget *k*, even though the memory is reused across requests.
 
-InferScale replaces that repeated prefill with reusable KV state.
+InferScale replaces that repeated prefill with reusable **KV state**.
 It precomputes each fact's KV once, keeps it on the GPU next to the fact's embedding, and at serving time injects the KV of the retrieved facts directly into vLLM's paged cache.
-It plugs into vLLM through the KV-connector interface, so it needs neither engine modifications nor model fine-tuning.
+It plugs into vLLM through the KV-connector interface, so InferScale requires neither engine modifications nor model fine-tuning.
 
 <Figure
   plate
@@ -29,22 +29,22 @@ For a given query:
 2. GPU accelerated vector search via Jasper returns the top-*k* facts.
 3. Each hit's fact id is mapped to its entry in the KV store.
 4. The facts' pre-RoPE keys and raw values are fetched from GPU memory, or streamed from host memory when the KV store is offloaded.
-5. Chunked RoPE lays the facts out after a chat-template header and rotates their keys.
+5. Chunked RoPE organizes the facts and rotates their keys.
 6. The KV connector scatter-copies the rotated KV into the request's paged cache blocks, so vLLM skips their prefill.
 7. vLLM prefills only the query, whose tokens attend to all of the injected KV, and decodes the answer.
 
 ### Chunked RoPE
 
-Rotary position embedding (RoPE) is a method used in modern Large Language Models (LLMs) to tell the transformer
- the order of words in a sequence. However, RoPE rotates each key by its position, so a key cached at one position is wrong at any other.
+**Rotary position embedding (RoPE)** is a method used in modern Large Language Models (LLMs) to tell the transformer the order of words in a sequence.
+However, RoPE rotates each key by its position, so a key cached at one position is wrong at any other.
 InferScale stores every fact's keys **before** rotation.
 When a request arrives, it concatenates the retrieved facts and applies RoPE once at their final positions, so the same precomputed KV is valid wherever retrieval places it.
 
 ### Context-window encoding
 
 Encoding facts individually loses the cross-fact context that a joint prefill would provide.
-InferScale encodes each fact together with up to *w* preceding chunks, such as earlier conversation turns, and caches only the target fact's KV.
-The window is used only while precomputing, so it does not add to inference latency.
+InferScale encodes each fact together with up to *w* preceding chunks (e.g. earlier conversation turns) and caches only the target fact's KV.
+The window is used only while precomputing and does not add to inference latency.
 
 <Figure
   plate
@@ -52,6 +52,6 @@ The window is used only while precomputing, so it does not add to inference late
   src={ropeEncodingFigure}
   width={248}
   height={252}
-  alt="Worked example. Top: context-window encoding gives the serving model the source window, 'I adopted a dog named Rex.', followed by fact A, 'He walks every morning.', discards the source-window KV, and retains fact A's pre-RoPE K and V at every layer. Bottom: chunked RoPE takes the retrieved fact states A and B, assigns the instruction positions 0 to 1, fact A 2 to 4, fact B 5 to 6, and the query 7 onward, rotates the fact keys for those positions, and inserts the fact KV into vLLM's cache before the query is prefilled."
+  alt="Top: context-window encoding gives the serving model the source window, 'I adopted a dog named Rex.', followed by fact A, 'He walks every morning.', discards the source-window KV, and retains fact A's pre-RoPE K and V at every layer. Bottom: chunked RoPE takes the retrieved fact states A and B, assigns the instruction positions 0 to 1, fact A 2 to 4, fact B 5 to 6, and the query 7 onward, rotates the fact keys for those positions, and inserts the fact KV into vLLM's cache before the query is prefilled."
   caption={<>The two techniques on an example. Top: context-window encoding encodes the fact behind its source window but keeps only the fact's pre-RoPE <i>K</i> and <i>V</i>. Bottom: chunked RoPE provides the retrieved facts contiguous positions after the instruction prefix and rotates their keys for those positions.</>}
 />

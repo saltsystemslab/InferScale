@@ -1,9 +1,11 @@
 # InferScale: GPU-Native KV Injection for Personalized LLM Serving
 
-### About
-InferScale is a fast inference framework for large language model memory. 
+[![website](https://img.shields.io/badge/website-blue)](https://saltsystemslab.github.io/InferScale/)
+[![arXiv](https://img.shields.io/badge/System_Paper-2026-blue.svg)](https://arxiv.org/abs/2607.27090)
+[![GitHub Repo stars](https://img.shields.io/github/stars/saltsystemslab/inferscale?style=social)](https://github.com/saltsystemslab/inferscale)
 
-Paper: [InferScale: GPU-Native KV Injection for Personalized LLM Serving](https://arxiv.org/abs/2607.27090) (arXiv:2607.27090)
+### About
+InferScale is a super-fast inference framework for large language models. 
 
 ![Demo: InferScale vs. Mem0 time-to-first-token race](figures/ttft_race.gif)
 
@@ -13,7 +15,7 @@ Linux environment; the reference environment is a Runpod container with the pers
 
 - GPU: one NVIDIA GPU with CUDA >=12.8.
 - Python >=3.10,<3.14.
-- CMake and the CUDA toolkit, used to build the `jasperpy` submodule.
+- CMake (used to build the `jasperpy` submodule).
 
 We configure all default parameters to run on an RTX Pro 6000 GPU with 96 GB of VRAM.
 

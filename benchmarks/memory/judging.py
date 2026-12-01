@@ -1,5 +1,3 @@
-"""LLM-as-judge for LoCoMo answers: the prompt, one verdict per question, and record judging."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -26,7 +24,7 @@ def build_judge_messages(
     evidence_block = (
         f"Evidence from the conversation:\n{evidence_context}\n\n" if evidence_context else ""
     )
-    user = (
+    user_message = (
         f"{JUDGE_SYSTEM_PROMPT}\n\n"
         f"{evidence_block}"
         f"Question: {qa.question}\n"
@@ -37,7 +35,7 @@ def build_judge_messages(
         "Return false for contradictions, unsupported answers, or missing key facts. "
         "Output only true or false. Do not return JSON, punctuation, or an explanation."
     )
-    return [{"role": "user", "content": user}]
+    return [{"role": "user", "content": user_message}]
 
 
 def judge_metadata(config: MemoryRunConfig) -> dict[str, Any]:
@@ -67,7 +65,6 @@ def judge_qa(
 def judge_record(
     config: MemoryRunConfig, judge_client: ChatClient, record: dict[str, Any]
 ) -> dict[str, Any]:
-    """Judge a saved prediction record from its own question, gold answer, and evidence."""
     qa = QuestionAnswer(
         sample_id=str(record.get("sample_id") or ""),
         question_id=str(record.get("question_id") or ""),

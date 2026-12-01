@@ -1,15 +1,7 @@
-"""Answer LoCoMo questions with retrieved Mem0 facts injected as prompt text.
-
-The baseline sends exactly the token stream KV injection would compose, so
-the two backends differ only in whether vLLM recomputes the memory prefix.
-"""
-
 from __future__ import annotations
 
 import time
 from typing import Any
-
-from loguru import logger
 
 from benchmarks.common.answer_timing import generation_latency_metrics
 from benchmarks.common.clients import ChatResult
@@ -24,8 +16,6 @@ from .prompting import build_memory_prompt_token_ids, build_memory_query
 
 
 class PromptInjectionAnswerClient:
-    """In-process vLLM answer client for same-token prompt injection."""
-
     def __init__(self, config: MemoryRunConfig) -> None:
         force_vllm_inprocess_mode()
         self.config = config
@@ -46,7 +36,6 @@ class PromptInjectionAnswerClient:
 
     def prepare_sample(self, sample: ConversationSample) -> None:
         self._active_sample_key = id(sample)
-        logger.info("Prepared prompt-injection sample_id={}", sample.sample_id)
 
     def answer_with_retrieved_memory(
         self,

@@ -1,10 +1,3 @@
-"""Build one conversation's Mem0 memory: extract a fact catalog, or replay a saved one.
-
-The preembed stage runs the builder in write mode, which calls the extraction
-LLM and writes the catalog. Every timed stage runs it in read mode, which
-replays the catalog so the LLM is never on the measured path.
-"""
-
 from __future__ import annotations
 
 import shutil
@@ -49,7 +42,6 @@ def fact_catalog_store_for(config: MemoryRunConfig) -> FactCatalogStore:
 
 
 def missing_fact_catalogs(config: MemoryRunConfig) -> list[tuple[str, Path]]:
-    """Sample ids and catalog paths that do not exist for this config's catalog identity."""
     store = fact_catalog_store_for(config)
     samples = load_locomo(config.dataset_path, max_samples=config.max_samples)
     return [
@@ -90,7 +82,6 @@ class SampleMemoryBuilder:
     def build_memory(
         self, sample: ConversationSample, *, finalize_index: bool = True
     ) -> BuiltMemory:
-        """Extract the catalog in write mode; replay the saved catalog otherwise."""
         if self.memory_llm_cache_mode == "write":
             return self._extract(sample)
         return self._replay(sample, finalize_index=finalize_index)
@@ -146,9 +137,6 @@ class SampleMemoryBuilder:
     def _extract(self, sample: ConversationSample) -> BuiltMemory:
         total_started = time.perf_counter()
         store_root = self.config.local_store_scratch_dir() / "mem0-extraction" / sample.sample_id
-        # Mem0 keeps a messages table (its last ten messages feed the extraction
-        # prompt) in history.sqlite under the store root, so a repeated
-        # extraction must start from an empty directory.
         shutil.rmtree(store_root, ignore_errors=True)
         memory, embedder = self._create_memory(
             store_root, vector_store_config(self.config, backend="qdrant")
@@ -187,7 +175,6 @@ class SampleMemoryBuilder:
     def _create_memory(
         self, store_root: Path, vector_config: VectorStoreConfig
     ) -> tuple[Any, CachedEmbedder | TimedEmbedder]:
-        """A fresh memory with the embedder wrapper installed and both stores emptied."""
         memory = create_mem0_memory(
             Mem0Settings(
                 store_root=store_root,
@@ -210,7 +197,7 @@ class SampleMemoryBuilder:
         if not self.config.embedding_cache_enabled:
             logger.info("Embedding cache disabled")
             return TimedEmbedder(raw_embedder)
-        cached = CachedEmbedder(
+        cached_embedder = CachedEmbedder(
             raw_embedder,
             cache_dir=self.config.embedding_cache_dir,
             model=self.config.embedding_model,
@@ -218,12 +205,14 @@ class SampleMemoryBuilder:
             endpoint=self.config.embedding_base_url,
         )
         logger.info(
-            "Embedding cache enabled mode={} dir={}", self.embedding_cache_mode, cached.cache_dir
+            "Embedding cache enabled mode={} dir={}",
+            self.embedding_cache_mode,
+            cached_embedder.cache_dir,
         )
-        return cached
+        return cached_embedder
 
     def _install_llm_cache(self, memory: Any) -> CachedMemoryLLM:
-        cached = CachedMemoryLLM(
+        llm_cache = CachedMemoryLLM(
             memory.llm,
             cache_dir=self.config.memory_llm_cache_dir,
             provider=self.config.memory_llm_provider,
@@ -232,15 +221,15 @@ class SampleMemoryBuilder:
             endpoint=self.config.memory_llm_base_url,
             temperature=MEMORY_LLM_TEMPERATURE,
         )
-        memory.llm = cached
+        memory.llm = llm_cache
         logger.info(
             "Mem0 inference cache enabled mode={} provider={} model={} dir={}",
             self.memory_llm_cache_mode,
             self.config.memory_llm_provider,
             self.config.memory_llm_model,
-            cached.cache_dir,
+            llm_cache.cache_dir,
         )
-        return cached
+        return llm_cache
 
     @staticmethod
     def _finalize(memory: Any, sample: ConversationSample, backend: str) -> float:

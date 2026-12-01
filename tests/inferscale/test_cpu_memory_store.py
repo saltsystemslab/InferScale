@@ -42,13 +42,11 @@ class TestBenchMetrics:
         assert summary["total_transfers"] == 2
         assert summary["total_bytes_transferred"] == 4_000
         assert summary["avg_h2d_latency_ms"] == pytest.approx(15.0)
-        # overlaps: 1 - 5/10 = 0.5 and 1 - 0/20 = 1.0
         assert summary["avg_overlap_ratio"] == pytest.approx(0.75)
         assert summary["total_staging_stall_ms"] == pytest.approx(5.0)
         assert summary["avg_staging_stall_ms"] == pytest.approx(2.5)
 
     def test_overlap_ratio_clamped_to_unit_interval(self) -> None:
-        # A stall longer than the transfer itself must clamp to 0.
         assert overlap_ratio(_record(h2d=10.0, stall=50.0)) == 0.0
         assert overlap_ratio(_record(h2d=0.0, stall=0.0)) == 0.0
         metrics = TransferMetrics()
@@ -61,7 +59,6 @@ class TestBenchMetrics:
             metrics.add(_record(h2d=latency))
         summary = metrics.summary()
         assert summary["p50_h2d_latency_ms"] == 3.0
-        # p95 of five values sits between the 4th and 5th.
         assert summary["p95_h2d_latency_ms"] == pytest.approx(4 + 0.8 * (100 - 4))
 
 
@@ -113,8 +110,6 @@ class TestLayerKVView:
         first = view["layer.0"]
         again = view["layer.0"]
         assert first is again is tensors["layer.0"]
-        # Ready event: no blocking synchronize, but the compute stream still
-        # orders after the copy and the tensor is registered on it.
         assert events["layer.0"].synchronized == 0
         assert stream.waited_events == [events["layer.0"]]
         assert tensors["layer.0"].recorded_streams == [stream]
@@ -125,7 +120,6 @@ class TestLayerKVView:
         view["layer.0"]
         assert events["layer.0"].synchronized == 1
         assert view.stall_ms >= 0.0
-        # Second layer stalls independently.
         view["layer.1"]
         assert events["layer.1"].synchronized == 1
 
@@ -147,7 +141,6 @@ class TestLayerKVView:
     def test_values_is_lazy(self) -> None:
         view, _, events, stream = _view(ready=True)
         iterator = view.values()
-        # Nothing consumed yet: no event interaction at all.
         assert stream.waited_events == []
         next(iterator)
         assert len(stream.waited_events) == 1
@@ -215,8 +208,6 @@ requires_cuda = pytest.mark.skipif(
 
 @requires_cuda
 class TestCpuPinnedMemoryStoreOnGpu:
-    """Round-trip tests for the real store; these run on the GPU box only."""
-
     def _store(self, num_staging_slots: int = 2):
         from inferscale.v1.kv.pinned_memory_store import CpuPinnedMemoryStore
 
@@ -255,14 +246,15 @@ class TestCpuPinnedMemoryStoreOnGpu:
         host = store._host["u0"]
         assert all(t.is_pinned() for t in host.kv_by_layer_host.values())
 
-    def test_staging_pool_evicts_lru(self) -> None:
-        store = self._store(num_staging_slots=1)
-        store.add_user_memory("u0", self._kv(), num_tokens=8, token_ids=list(range(8)))
-        store.add_user_memory("u1", self._kv(), num_tokens=8, token_ids=list(range(8)))
+    def test_staging_pool_evicts_the_oldest_staged_slot_even_when_it_was_used_last(self) -> None:
+        store = self._store(num_staging_slots=2)
+        for user_id in ("u0", "u1", "u2"):
+            store.add_user_memory(user_id, self._kv(), num_tokens=8, token_ids=list(range(8)))
         store.prefetch_user_to_gpu("u0")
         store.prefetch_user_to_gpu("u1")
-        assert "u0" not in store._slots
-        assert "u1" in store._slots
+        store.get_user_memory("u0")
+        store.prefetch_user_to_gpu("u2")
+        assert list(store._slots) == ["u1", "u2"]
 
     def test_peek_reads_metadata_without_staging(self) -> None:
         store = self._store()

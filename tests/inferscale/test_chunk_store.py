@@ -23,8 +23,6 @@ from inferscale.v1.types import KVChunk
 
 
 class _FakeTensor:
-    """Stand-in with the device surface the stores touch and a byte count."""
-
     def __init__(self, nbytes: int, device: str = "cuda:0") -> None:
         self.nbytes = nbytes
         self.device = device
@@ -91,10 +89,8 @@ def test_fetch_preserves_order_and_rebuilds_chunks() -> None:
     fetched = fetch_chunks(store, meta, ["fact-b", "fact-a"])
 
     assert [chunk.token_ids for chunk in fetched] == [[2, 3], [1, 2]]
-    # KV comes from the store, metadata from the map.
     assert fetched[0].kv_by_layer["layer"].nbytes == 16
     assert fetched[0].context_ids == ("turn-2",)
-    # Releasing the staged views retains the registered corpus.
     release_chunks(store, ["fact-b", "fact-a"])
     assert set(store.get_all_user_ids()) == {"fact-a", "fact-b"}
 
@@ -112,8 +108,6 @@ def test_fetch_rejects_unknown_ids_and_capacity_overflow() -> None:
 
 
 class _FakeStagingStore:
-    """CpuPinnedMemoryStore stand-in recording the stage/release protocol."""
-
     num_staging_slots = 3
 
     def __init__(self) -> None:
@@ -184,7 +178,6 @@ class _NoTextPayloadLookup(dict):
 
 
 def _lookup_result(rows):
-    """Mock only the map API boundary, without simulating CUDA kernels."""
     result = Mock()
     result.detach.return_value.cpu.return_value.tolist.return_value = rows
     return result

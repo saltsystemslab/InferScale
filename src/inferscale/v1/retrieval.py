@@ -1,5 +1,3 @@
-"""Retriever: embed and index chunk texts, embed and search queries."""
-
 from __future__ import annotations
 
 import time
@@ -24,10 +22,6 @@ class Retriever:
         texts: Sequence[str],
         payloads: Sequence[Mapping[str, Any]] | None = None,
     ) -> float:
-        """Embed the texts in batches and add them to the index.
-
-        Returns the embedding time in milliseconds.
-        """
         id_list = [str(item_id) for item_id in ids]
         text_list = [str(text) for text in texts]
         if len(id_list) != len(text_list):
@@ -41,13 +35,13 @@ class Retriever:
             raise ValueError("payloads and ids must have the same length.")
         if not id_list:
             return 0.0
-        started = time.perf_counter()
+        embed_started = time.perf_counter()
         vectors: list[list[float]] = []
         for start in range(0, len(text_list), self._batch_size):
             vectors.extend(
                 self.embedder.embed_documents(text_list[start : start + self._batch_size])
             )
-        embed_ms = (time.perf_counter() - started) * 1000
+        embed_ms = (time.perf_counter() - embed_started) * 1000
         self.index.add_many(vectors, payload_list, ids=id_list)
         return embed_ms
 

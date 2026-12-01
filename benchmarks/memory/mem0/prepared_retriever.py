@@ -1,5 +1,3 @@
-"""Retrieval through Mem0's own search over a store built from an immutable fact catalog."""
-
 from __future__ import annotations
 
 import math
@@ -25,7 +23,6 @@ class PreparedMem0Retriever:
         return self.built.memory
 
     def search(self, query: str, *, top_k: int) -> tuple[list[SearchHit], RetrievalMetrics]:
-        """Mem0's search results as catalog-backed hits, best first."""
         if top_k < 1:
             raise ValueError("top_k must be >= 1.")
         embed_ms_before = self.built.embed_time_ms
@@ -44,17 +41,14 @@ class PreparedMem0Retriever:
             jasper_effective_beam_width=store_metrics.jasper_effective_beam_width,
         )
 
-    def log_cache_stats(self) -> None:
-        self.built.log_cache_stats(self.sample_id)
-
     def close(self) -> None:
         self.built.close()
 
     def _search_hit(self, row: Any, rank: int) -> SearchHit:
         if not isinstance(row, dict):
             raise RuntimeError(f"Mem0 search returned a non-object result at rank {rank}.")
-        metadata = row.get("metadata")
-        metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        raw_metadata = row.get("metadata")
+        metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
         fact = self._facts_by_id.get(str(metadata.get("fact_id") or ""))
         if fact is None:
             raise RuntimeError(

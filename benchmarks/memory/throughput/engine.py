@@ -1,5 +1,3 @@
-"""vLLM engine lifecycle, warmup, and batch measurement for the throughput worker."""
-
 from __future__ import annotations
 
 import random
@@ -9,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from benchmarks.memory.throughput.config import ThroughputConfig
+from inferscale.v1.config import EngineConfig
 from inferscale.v1.kv.connector_utils import MEMORY_USER_ID_EXTRA_ARG
 
 WARMUP_PROMPT_LIMIT = 10
@@ -24,29 +23,28 @@ class StartedEngine:
 
 @dataclass(frozen=True, slots=True)
 class KVWarmup:
-    """One warmup prompt whose prefix is a registered memory, with its routed sampling params."""
-
     prompt: dict[str, list[int]]
     sampling_params: Any
 
 
 def start_llm(
-    config: ThroughputConfig, *, kv_transfer_config: dict[str, Any] | None = None
+    config: ThroughputConfig,
+    *,
+    kv_transfer_config: dict[str, Any] | None = None,
+    engine: EngineConfig | None = None,
 ) -> StartedEngine:
     from inferscale.v1.serving.vllm import force_vllm_inprocess_mode, vllm_engine_kwargs
 
-    # Every condition measures the same in-process V1 engine; otherwise QPS
-    # differences would be confounded by engine architecture.
     force_vllm_inprocess_mode()
     from vllm import LLM, SamplingParams
 
-    kwargs = vllm_engine_kwargs(
-        model=config.model, dtype=config.kv_dtype, engine=config.engine_config()
+    engine_kwargs = vllm_engine_kwargs(
+        model=config.model, dtype=config.kv_dtype, engine=engine or config.engine_config()
     )
     if kv_transfer_config is not None:
-        kwargs["kv_transfer_config"] = kv_transfer_config
+        engine_kwargs["kv_transfer_config"] = kv_transfer_config
     started = time.perf_counter()
-    llm = LLM(**kwargs)
+    llm = LLM(**engine_kwargs)
     startup_time_s = time.perf_counter() - started
     sampling_params = SamplingParams(
         temperature=0.0,
@@ -65,7 +63,6 @@ def prepare_batch(
     *,
     kv_warmup: KVWarmup | None = None,
 ) -> None:
-    """Check the batch fits the engine and warm the engine up for it."""
     validate_prompt_lengths(config, prompts)
     warm_up(
         llm, prompts, sampling_params, config.warmup_batches, seed=config.seed, kv_warmup=kv_warmup
@@ -81,49 +78,50 @@ def warm_up(
     seed: int,
     kv_warmup: KVWarmup | None = None,
 ) -> None:
-    """Warm up with random tokens so no real prompt lands in the prefix cache.
-
-    Prefix caching is enabled, so warming up with the measured prompts would
-    let the measured batch hit the cache (inflated QPS) and, worse, let the
-    native cache satisfy memory prefixes so the connector never injects KV.
-    Warmup only needs to exercise kernels, allocator, and scheduler; token
-    identity is irrelevant. ``kv_warmup`` carries explicit memory routing so
-    the injection path warms too.
-    """
     if batches > 0 and prompts:
-        vocab_size = tokenizer_vocab_size(llm.get_tokenizer())
-        warmup_prompts = build_warmup_prompts(prompts, vocab_size=vocab_size, seed=seed)
-        warmup_sampling: Any = sampling_params
-        if kv_warmup is not None:
-            warmup_sampling = [
-                *([sampling_params] * len(warmup_prompts)),
-                kv_warmup.sampling_params,
-            ]
-            warmup_prompts = [*warmup_prompts, kv_warmup.prompt]
-        for _ in range(batches):
-            llm.generate(warmup_prompts, warmup_sampling, use_tqdm=False)
-    # Reset even with warmup disabled: conditions that measure several user
-    # counts against one engine must not let count N's prompts serve count
-    # N+1 from the native cache.
+        _generate_warmup_batches(
+            llm, prompts, sampling_params, batches, seed=seed, kv_warmup=kv_warmup
+        )
     reset_prefix_cache(llm)
 
 
+def _generate_warmup_batches(
+    llm: Any,
+    prompts: list[dict[str, list[int]]],
+    sampling_params: Any,
+    batches: int,
+    *,
+    seed: int,
+    kv_warmup: KVWarmup | None,
+) -> None:
+    vocab_size = tokenizer_vocab_size(llm.get_tokenizer())
+    random_prompts = build_warmup_prompts(prompts, vocab_size=vocab_size, seed=seed)
+    warmup_prompts, warmup_sampling = _with_kv_warmup(random_prompts, sampling_params, kv_warmup)
+    for _ in range(batches):
+        llm.generate(warmup_prompts, warmup_sampling, use_tqdm=False)
+
+
+def _with_kv_warmup(
+    random_prompts: list[dict[str, list[int]]], sampling_params: Any, kv_warmup: KVWarmup | None
+) -> tuple[list[dict[str, list[int]]], Any]:
+    if kv_warmup is None:
+        return random_prompts, sampling_params
+    unrouted_sampling = [sampling_params] * len(random_prompts)
+    warmup_sampling = [*unrouted_sampling, kv_warmup.sampling_params]
+    return [*random_prompts, kv_warmup.prompt], warmup_sampling
+
+
 def tokenizer_vocab_size(tokenizer: Any) -> int:
-    # Hugging Face tokenizers expose vocab_size; other tokenizers only their length.
-    return int(getattr(tokenizer, "vocab_size", 0) or 0) or len(tokenizer)
+    hugging_face_vocab_size = int(getattr(tokenizer, "vocab_size", 0) or 0)
+    return hugging_face_vocab_size or len(tokenizer)
 
 
 def sampling_params_with_memory_user_ids(
     sampling_params: Any, memory_user_ids: list[str]
 ) -> list[Any]:
-    """Clone the base params once per request, routing each to its memory."""
-    # SamplingParams is vLLM's type; the benchmark only relies on its clone().
-    clone = getattr(sampling_params, "clone", None)
-    if not callable(clone):
-        raise RuntimeError("vLLM SamplingParams must provide clone() for request routing.")
     routed: list[Any] = []
     for memory_user_id in memory_user_ids:
-        request_params = clone()
+        request_params = _clone_sampling_params(sampling_params)
         extra_args = dict(request_params.extra_args or {})
         extra_args[MEMORY_USER_ID_EXTRA_ARG] = memory_user_id
         request_params.extra_args = extra_args
@@ -131,17 +129,16 @@ def sampling_params_with_memory_user_ids(
     return routed
 
 
+def _clone_sampling_params(vllm_sampling_params: Any) -> Any:
+    clone = getattr(vllm_sampling_params, "clone", None)
+    if not callable(clone):
+        raise RuntimeError("vLLM SamplingParams must provide clone() for request routing.")
+    return clone()
+
+
 def build_kv_warmup_prompt(
     memory_token_ids: list[int], *, vocab_size: int, seed: int
 ) -> dict[str, list[int]]:
-    """One warmup prompt whose prefix is a registered memory.
-
-    Random warmup prompts match no memory, so without this the connector's
-    match and inject path (scatter kernels, staging) would first run inside
-    the measured batch. The prompt must be strictly longer than the memory
-    for the match to fire; the tail is seeded-random so it shares nothing
-    with real queries.
-    """
     if vocab_size < 1:
         raise ValueError("vocab_size must be >= 1 to build the KV warmup prompt.")
     rng = random.Random(seed)
@@ -162,16 +159,14 @@ def build_warmup_prompts(
 
 
 def reset_prefix_cache(llm: Any) -> None:
-    # Fail closed: measurement isolation depends on this reset (the KV warmup
-    # prompt shares blocks with a measured request's memory, and prompts
-    # repeat across user counts), so a stale cache must abort, not warn.
     reset = getattr(llm, "reset_prefix_cache", None)
     if not callable(reset):
         raise RuntimeError(
             "vLLM LLM has no reset_prefix_cache(); cannot clear the prefix cache "
             "before the measured batch."
         )
-    if reset() is False:
+    reset_reported_failure = reset() is False
+    if reset_reported_failure:
         raise RuntimeError(
             "reset_prefix_cache() reported failure; cached warmup blocks would "
             "contaminate the measured batch."
@@ -196,11 +191,11 @@ def measure_batch(
 def validate_prompt_lengths(
     config: ThroughputConfig, prompts: Iterable[dict[str, list[int]]]
 ) -> None:
-    longest = max((len(prompt["prompt_token_ids"]) for prompt in prompts), default=0)
-    required = longest + config.max_output_tokens
-    if required > config.kv_max_model_len:
+    longest_prompt_tokens = max((len(prompt["prompt_token_ids"]) for prompt in prompts), default=0)
+    required_model_len = longest_prompt_tokens + config.max_output_tokens
+    if required_model_len > config.kv_max_model_len:
         raise RuntimeError(
-            f"Longest prompt plus output is {required} tokens, "
+            f"Longest prompt plus output is {required_model_len} tokens, "
             f"exceeding max_model_len={config.kv_max_model_len}."
         )
 

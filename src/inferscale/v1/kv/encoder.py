@@ -1,26 +1,12 @@
-"""Pre-RoPE chunk encoding and position-correct composition.
-
-Chunks are encoded once with a Hugging Face forward pass that captures the
-keys before rotary embedding is applied and keeps the values as computed.
-Composition concatenates the selected chunks and applies RoPE once at their
-new contiguous positions, so a chunk's KV is valid at any position in any
-composed memory.
-"""
-
 from __future__ import annotations
 
 import gc
-import logging
-import time
 from typing import Any
 
 from ..types import EncodingPlan, KVChunk, ScaffoldChunks, ScaffoldTokens
 from .rope import capture_pre_rope, extract_cos_sin_from_model, rotate_pre_rope_k
 from .tokenization import encode_text_no_special
 
-logger = logging.getLogger(__name__)
-
-# Accepted KV dtype spellings and the torch dtype name each selects.
 KV_DTYPE_ALIASES = {
     "bfloat16": "bfloat16",
     "bf16": "bfloat16",
@@ -31,8 +17,6 @@ KV_DTYPE_ALIASES = {
     "fp32": "float32",
 }
 
-# vLLM's name for the attention module of decoder layer ``index``; KV chunks
-# are keyed by it so the connector can address the paged cache per layer.
 VLLM_ATTENTION_LAYER_NAME = "model.layers.{index}.self_attn.attn"
 
 
@@ -50,8 +34,6 @@ def attention_layer_name(index: int) -> str:
 
 
 class ChunkedRopeEncoder:
-    """Hugging Face pre-RoPE encoder shared while precomputing chunks."""
-
     def __init__(self, *, model: str, dtype: str, device: str, max_position: int) -> None:
         import torch
 
@@ -84,11 +66,6 @@ class ChunkedRopeEncoder:
         cos_table: Any,
         sin_table: Any,
     ) -> ChunkedRopeEncoder:
-        """Encoder in the released state, built from cached RoPE tables.
-
-        compose works and encode fails exactly as they do after
-        release_model, so cache hits never load the model weights.
-        """
         encoder = cls.__new__(cls)
         encoder._init_state(
             model=model,
@@ -133,7 +110,6 @@ class ChunkedRopeEncoder:
         return KVChunk(chunk_id=chunk_id, token_ids=list(token_ids), kv_by_layer=kv_by_layer)
 
     def encode_plan(self, plan: EncodingPlan) -> KVChunk:
-        """Encode context plus target and keep only the target span's KV."""
         kv_by_layer = self._encode_span(
             plan.input_token_ids, slice_start=plan.slice_start, slice_end=plan.slice_end
         )
@@ -148,7 +124,6 @@ class ChunkedRopeEncoder:
         )
 
     def compose(self, chunks: list[KVChunk]) -> dict[str, Any]:
-        """Compose pre-RoPE chunks into position-correct GPU KV tensors."""
         if not chunks:
             raise ValueError("At least one encoded chunk is required.")
         return _compose_encoded_chunks(
@@ -160,7 +135,6 @@ class ChunkedRopeEncoder:
         )
 
     def release_model(self) -> None:
-        """Unload the model weights while keeping the RoPE tables available."""
         self.hf_model = None
         self.tokenizer = None
         _free_cuda_memory()
@@ -193,8 +167,6 @@ def encode_scaffold(encoder: ChunkedRopeEncoder, tokens: ScaffoldTokens) -> Scaf
     )
 
 
-# Mixed-script probe so tokenizer stacks that differ in template, whitespace,
-# byte-fallback, or unicode handling cannot encode it identically by accident.
 TOKENIZER_PARITY_PROBE_TEXT = (
     "SPEAKER Caroline (2023-05-08): I'll re-check trip #42 - cost $1,300.50; "
     "email caroline@example.com, emoji \U0001f642, CJK 你好, newline\nend.\n"
@@ -202,8 +174,6 @@ TOKENIZER_PARITY_PROBE_TEXT = (
 
 
 def require_tokenizer_parity(encoder_probe_token_ids: list[int], engine_tokenizer: Any) -> None:
-    """The connector matches chunk ids as a prompt prefix, so the encoder and
-    engine tokenizers must produce identical ids."""
     engine_probe_token_ids = encode_text_no_special(engine_tokenizer, TOKENIZER_PARITY_PROBE_TEXT)
     if encoder_probe_token_ids == engine_probe_token_ids:
         return
@@ -239,14 +209,16 @@ def _compose_encoded_chunks(
         layer_chunks = [
             chunk.kv_by_layer[layer_name].to(device=device, non_blocking=True) for chunk in chunks
         ]
-        k_pre = torch.cat([chunk_kv[0] for chunk_kv in layer_chunks], dim=0)
+        keys_by_token = torch.cat([chunk_kv[0] for chunk_kv in layer_chunks], dim=0)
         values = torch.cat([chunk_kv[1] for chunk_kv in layer_chunks], dim=0)
-        # Keys are stored as [tokens, heads, head_dim]; RoPE rotates per head
-        # over the token axis, so rotate the transposed view.
-        k_rot = rotate_pre_rope_k(
-            k_pre.transpose(0, 1).contiguous(), cos_table[:total_tokens], sin_table[:total_tokens]
+        rotated_by_head = rotate_pre_rope_k(
+            keys_by_token.transpose(0, 1).contiguous(),
+            cos_table[:total_tokens],
+            sin_table[:total_tokens],
         )
-        composed[layer_name] = torch.stack([k_rot.transpose(0, 1).contiguous(), values], dim=0)
+        composed[layer_name] = torch.stack(
+            [rotated_by_head.transpose(0, 1).contiguous(), values], dim=0
+        )
     return composed
 
 
@@ -279,7 +251,6 @@ def _encode_token_chunk_pre_rope(
 
 
 def _post_rope_values(past_key_values: Any) -> list[Any]:
-    """Value tensors per layer; the cache object's layout depends on the transformers version."""
     if hasattr(past_key_values, "layers"):
         return [layer.values for layer in past_key_values.layers]
     if hasattr(past_key_values, "key_cache"):
@@ -288,12 +259,10 @@ def _post_rope_values(past_key_values: Any) -> list[Any]:
 
 
 def _slice_tokens(tensor: Any, start: int, end: int) -> Any:
-    """``[1, heads, tokens, head_dim]`` to a contiguous ``[tokens, heads, head_dim]`` span."""
     return tensor.squeeze(0)[:, start:end, :].transpose(0, 1).contiguous()
 
 
 def _head_dim(config: Any) -> int:
-    # Older model configs do not spell out head_dim.
     head_dim = getattr(config, "head_dim", None)
     if head_dim is None:
         head_dim = config.hidden_size // config.num_attention_heads
@@ -308,21 +277,9 @@ def _free_cuda_memory() -> None:
 
 
 def load_encoder_tokenizer(model: str) -> Any:
-    """Load the encoder-side tokenizer without touching model weights.
-
-    Chunk token ids must be byte-identical to the ids the vLLM engine sees
-    (the connector matches registered chunks as a prompt prefix), so load
-    the tokenizer through vLLM's resolver rather than AutoTokenizer. With
-    transformers>=4.56 plus mistral_common installed, AutoTokenizer resolves
-    Mistral models to MistralCommonTokenizer while the engine uses the HF
-    fast tokenizer, and the two encode differently from the first token.
-    """
     from vllm.transformers_utils.tokenizer import get_tokenizer
 
     tokenizer = get_tokenizer(model)
-    # The encoder never pads (chunks are encoded one sequence at a time); this
-    # fixup only keeps HF tokenizers usable elsewhere. vLLM's MistralTokenizer
-    # wrapper exposes no pad_token attribute, so skip it there.
     if getattr(tokenizer, "pad_token", None) is None and hasattr(tokenizer, "eos_token"):
         try:
             tokenizer.pad_token = tokenizer.eos_token
@@ -333,18 +290,9 @@ def load_encoder_tokenizer(model: str) -> Any:
 
 
 def _load_hf_model_and_tokenizer(*, model: str, dtype: Any, device: str) -> tuple[Any, Any]:
-    import torch
     from transformers import AutoModelForCausalLM
 
-    logger.info("Loading pre-RoPE encoder model=%s device=%s", model, device)
-    started = time.perf_counter()
     tokenizer = load_encoder_tokenizer(model)
     hf_model = AutoModelForCausalLM.from_pretrained(model, dtype=dtype, device_map={"": device})
     hf_model.eval()
-    logger.info(
-        "Loaded pre-RoPE encoder model=%s in %.1fs gpu_gb=%.1f",
-        model,
-        time.perf_counter() - started,
-        torch.cuda.memory_allocated() / 1e9,
-    )
     return tokenizer, hf_model

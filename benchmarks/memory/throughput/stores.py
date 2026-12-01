@@ -1,5 +1,3 @@
-"""LoCoMo samples and the per-sample Mem0 stores the throughput conditions retrieve from."""
-
 from __future__ import annotations
 
 import time
@@ -27,19 +25,12 @@ from benchmarks.memory.throughput.config import ThroughputConfig, jasper_effecti
 from benchmarks.memory.throughput.workload import samples_for_users
 from inferscale.v1.types import DeviceSearchResult, SearchHit
 
+SHARED_CONVERSATIONS = 1
 ResultT = TypeVar("ResultT")
 
 
 @dataclass(frozen=True)
 class StoreSearch(Generic[ResultT]):
-    """One query's retrieval and its timing.
-
-    ``result`` is the backend's answer: search hits for prompt injection, or a
-    device search result whose IDs stay on the GPU for the KV lookup.
-    ``elapsed_s`` covers query embedding plus search; ``search_s`` is the
-    vector store's own search time.
-    """
-
     result: ResultT
     elapsed_s: float
     search_s: float
@@ -47,8 +38,6 @@ class StoreSearch(Generic[ResultT]):
 
 @dataclass(slots=True)
 class SampleStores:
-    """One Mem0 store per sample, keyed by sample id, with how long each took to build."""
-
     memories: dict[str, Any] = field(default_factory=dict)
     build_time_s: dict[str, float] = field(default_factory=dict)
 
@@ -56,7 +45,6 @@ class SampleStores:
         return self.memories[sample_id]
 
     def setup_time_for_users(self, samples: Sequence[ConversationSample], num_users: int) -> float:
-        """Build time of the stores the first ``num_users`` users retrieve from."""
         used = samples_for_users(samples, num_users)
         return sum(self.build_time_s[sample.sample_id] for sample in used)
 
@@ -67,7 +55,6 @@ class SampleStores:
 
 
 def require_embedding_access(config: ThroughputConfig, condition: str) -> None:
-    """Every condition embeds queries live, which needs a key or a local endpoint."""
     if not config.embedding_api_key and not config.embedding_base_url:
         raise RuntimeError(
             f"{condition} requires OPENAI_API_KEY or inferscale.embedding.base_url in the run JSON."
@@ -78,10 +65,7 @@ def load_samples(config: ThroughputConfig) -> list[ConversationSample]:
     samples = load_locomo(config.dataset_path)
     if not samples:
         raise RuntimeError(f"No LoCoMo samples found in {config.dataset_path}.")
-    # The throughput workload is multi-user contention over one conversation:
-    # every user retrieves from the same session store, so request counts
-    # scale load while the memory corpus stays fixed.
-    return samples[:1]
+    return samples[:SHARED_CONVERSATIONS]
 
 
 def fact_catalog_store(config: ThroughputConfig) -> FactCatalogStore:
@@ -104,7 +88,6 @@ def prepare_sample_stores(
     store_root: Path,
     facts_by_sample: dict[str, tuple[MemoryFact, ...]],
 ) -> SampleStores:
-    """Build one store per sample, timing each; a failure closes the stores built so far."""
     stores = SampleStores()
     try:
         for sample in samples:
@@ -129,7 +112,6 @@ def build_user_store(
     store_root: Path,
     facts: tuple[MemoryFact, ...],
 ) -> Any:
-    """Replay a sample's fact catalog into a fresh store on the given vector backend."""
     memory = create_mem0_memory(
         Mem0Settings(
             store_root=store_root,
@@ -144,8 +126,6 @@ def build_user_store(
     )
     try:
         with _cached_fact_embeddings(config, memory):
-            # The conditions query the vector store directly and never read
-            # the entity store, so entity linking would only be setup overhead.
             load_facts_into_memory(memory, facts, link_entities=False)
         finalize_memory_stores(memory)
     except BaseException:
@@ -155,11 +135,6 @@ def build_user_store(
 
 
 def search_store(memory: Any, query: str, *, top_k: int) -> StoreSearch[list[SearchHit]]:
-    """Embed the query and search the store.
-
-    Hits stay best-first; the shared prompt builder reverses them exactly once
-    when it lays out the injected memory.
-    """
     search = _vector_store_method(memory, "search")
     started = time.perf_counter()
     hits = list(search(query=query, vectors=embed_mem0_query(memory, query), top_k=top_k))
@@ -167,19 +142,18 @@ def search_store(memory: Any, query: str, *, top_k: int) -> StoreSearch[list[Sea
 
 
 def search_store_for_kv(memory: Any, query: str, *, top_k: int) -> StoreSearch[DeviceSearchResult]:
-    """Embed the query once and keep the retrieved Jasper IDs on the GPU for the KV lookup."""
     search_device = _vector_store_method(
         memory,
         "search_device",
         missing="KV retrieval requires a vector store with GPU device search.",
     )
     started = time.perf_counter()
-    result = search_device(query=query, vectors=embed_mem0_query(memory, query), top_k=top_k)
-    if result is None:
+    device_result = search_device(query=query, vectors=embed_mem0_query(memory, query), top_k=top_k)
+    if device_result is None:
         raise RuntimeError(
             "KV retrieval requires GPU device results; Jasper returned no device result."
         )
-    return StoreSearch(result, time.perf_counter() - started, _last_search_s(memory))
+    return StoreSearch(device_result, time.perf_counter() - started, _last_search_s(memory))
 
 
 def materialize_store_device_result(memory: Any, result: DeviceSearchResult) -> list[SearchHit]:
@@ -191,10 +165,6 @@ def store_stable_id_items(memory: Any) -> tuple[tuple[int, str], ...]:
 
 
 def _vector_store_method(memory: Any, name: str, *, missing: str | None = None) -> Callable:
-    # Mem0 types ``vector_store`` as its generic VectorStoreBase, and the device
-    # search, result materialization, and stable-id extensions exist only on
-    # the benchmark's Jasper adapter, so each capability is checked where it
-    # is used instead of assumed from the type.
     method = getattr(memory.vector_store, name, None)
     if not callable(method):
         raise RuntimeError(missing or f"Mem0 vector store has no {name}().")
@@ -207,28 +177,22 @@ def _last_search_s(memory: Any) -> float:
 
 @contextmanager
 def _cached_fact_embeddings(config: ThroughputConfig, memory: Any) -> Iterator[None]:
-    """Serve fact embeddings from the shared cache while the catalog is replayed.
-
-    The cache is free and offline after the preembed stage. The live embedder
-    is restored afterwards so query-time retrieval measures live embedding
-    latency rather than cache reads.
-    """
-    live = memory_embedder(memory)
+    live_embedder = memory_embedder(memory)
     if not config.embedding_cache_enabled:
         yield
         return
-    cached = CachedEmbedder(
-        live,
+    cached_embedder = CachedEmbedder(
+        live_embedder,
         cache_dir=config.embedding_cache_dir,
         model=config.embedding_model,
         mode="write",
         endpoint=config.embedding_base_url,
     )
-    install_embedder(memory, cached)
+    install_embedder(memory, cached_embedder)
     try:
         yield
     finally:
-        install_embedder(memory, live)
+        install_embedder(memory, live_embedder)
 
 
 def _vector_config(config: ThroughputConfig, backend: str) -> VectorStoreConfig:

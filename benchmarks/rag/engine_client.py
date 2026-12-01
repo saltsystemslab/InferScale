@@ -1,5 +1,3 @@
-"""What every RAG answer client shares: a vLLM engine, the prompt scaffold, and the budget check."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -15,14 +13,13 @@ from benchmarks.rag.prompting import (
     extract_rag_scaffold_token_ids,
     require_memory_within_budget,
 )
+from inferscale.v1.config import EngineConfig
 from inferscale.v1.kv.prompt import PromptTokens, QueryTokens, ScaffoldTokens, memory_token_budget
 from inferscale.v1.serving.vllm import GenerationOutput, VLLMEngine, force_vllm_inprocess_mode
 from inferscale.v1.types import SearchHit
 
 
 class RagAnswerClient(Protocol):
-    """The contract the answer run drives."""
-
     def start_llm(self) -> None: ...
 
     def answer(
@@ -35,11 +32,6 @@ class RagAnswerClient(Protocol):
 
 
 class RagEngineClient:
-    """A vLLM engine over the corpus chunks, started with the dataset's prompt scaffold.
-
-    Subclasses add how passages reach the model: injected KV or prompt text.
-    """
-
     label = "answer"
 
     def __init__(
@@ -53,7 +45,7 @@ class RagEngineClient:
         self.config = config
         self._chunks_by_id = chunks_by_id
         self._prompt_profile = prompt_profile
-        self._engine = VLLMEngine(config.model, config.kv_dtype, config.engine_config())
+        self._engine = VLLMEngine(config.model, config.kv_dtype, self._engine_config())
         self._scaffold: ScaffoldTokens | None = None
 
     def start_llm(self) -> None:
@@ -61,13 +53,14 @@ class RagEngineClient:
             return
         force_vllm_inprocess_mode()
         try:
-            self._prepare()
+            self._before_engine_start()
             self._engine.start(kv_transfer_config=self._kv_transfer_config())
             self._scaffold = extract_rag_scaffold_token_ids(
                 self._engine.tokenizer,
                 system_prompt=self._prompt_profile.system_prompt,
                 block_size=self.config.kv_block_size,
             )
+            self._after_engine_start()
         except Exception:
             self.close()
             raise
@@ -80,8 +73,14 @@ class RagEngineClient:
         self._engine.close()
         self._scaffold = None
 
-    def _prepare(self) -> None:
-        """Load what the client needs beside the engine; runs once before the engine starts."""
+    def _before_engine_start(self) -> None:
+        pass
+
+    def _after_engine_start(self) -> None:
+        pass
+
+    def _engine_config(self) -> EngineConfig:
+        return self.config.engine_config()
 
     def _kv_transfer_config(self) -> Mapping[str, Any] | None:
         return None

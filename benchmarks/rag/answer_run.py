@@ -1,5 +1,3 @@
-"""The run stage: retrieve, answer, and judge every query, then write the run's files."""
-
 from __future__ import annotations
 
 import time
@@ -11,8 +9,9 @@ from benchmarks.common.answers import final_answer_text
 from benchmarks.common.clients import ChatClient
 from benchmarks.common.files import JsonlWriter, write_json
 from benchmarks.common.judge import format_accuracy, skipped_judge_payload
+from benchmarks.common.paths import RUN_CONFIG_FILE
 from benchmarks.common.system import collect_system_metadata
-from benchmarks.rag.config import RagBenchConfig
+from benchmarks.rag.config import LMCACHE_BACKEND, RagBenchConfig
 from benchmarks.rag.corpus import RagCorpus, load_rag_corpus
 from benchmarks.rag.data_types import RagQuery
 from benchmarks.rag.embedder import build_cached_embedder
@@ -22,7 +21,6 @@ from benchmarks.rag.judging import judge_client_for, judge_metadata, judge_rag_a
 from benchmarks.rag.metrics import retrieval_metrics_for_query
 from benchmarks.rag.retrieval import CorpusRetriever
 from benchmarks.rag.run_outputs import (
-    CONFIG_FILE,
     PREDICTIONS_FILE,
     SETUP_FILE,
     SYSTEM_FILE,
@@ -33,7 +31,7 @@ from benchmarks.rag.run_outputs import (
 def run_answer(config: RagBenchConfig) -> dict[str, Any]:
     started = time.perf_counter()
     corpus = load_rag_corpus(config)
-    queries = corpus.queries[: config.max_queries] if config.max_queries else corpus.queries
+    queries = answered_queries(config, corpus)
     logger.info(
         "Starting RAG run_id={} dataset={} mode={} model={} docs={} chunks={} queries={}",
         config.run_id,
@@ -44,7 +42,6 @@ def run_answer(config: RagBenchConfig) -> dict[str, Any]:
         len(corpus.chunks),
         len(queries),
     )
-    # The client validates its caches before anything is written for this run.
     client = build_answer_client(config, corpus)
     setup_metrics: dict[str, Any] = {
         "dataset": config.dataset_name,
@@ -57,7 +54,7 @@ def run_answer(config: RagBenchConfig) -> dict[str, Any]:
     try:
         judge_client = _judge_client(config)
         config.run_dir.mkdir(parents=True, exist_ok=True)
-        write_json(config.run_dir / CONFIG_FILE, config.to_jsonable())
+        write_json(config.run_dir / RUN_CONFIG_FILE, config.to_jsonable())
         system_metadata = collect_system_metadata()
         write_json(config.run_dir / SYSTEM_FILE, system_metadata)
         retriever = CorpusRetriever(
@@ -96,7 +93,6 @@ def run_answer(config: RagBenchConfig) -> dict[str, Any]:
 
 
 def build_answer_client(config: RagBenchConfig, corpus: RagCorpus) -> RagAnswerClient:
-    """The client for the configured answer backend; the KV client needs a complete chunk cache."""
     if config.answer_backend == "kv-injection":
         from benchmarks.rag.answer_kv import RagKvAnswerClient
         from benchmarks.rag.kv_cache import RagChunkCache
@@ -106,11 +102,26 @@ def build_answer_client(config: RagBenchConfig, corpus: RagCorpus) -> RagAnswerC
         return RagKvAnswerClient(
             config, chunks=corpus.chunks, cache=cache, prompt_profile=corpus.spec.prompt_profile
         )
-    from benchmarks.rag.answer_prompt_injection import RagPromptInjectionAnswerClient
+    if config.answer_backend == "prompt-injection":
+        from benchmarks.rag.answer_prompt_injection import RagPromptInjectionAnswerClient
 
-    return RagPromptInjectionAnswerClient(
-        config, chunks_by_id=corpus.chunks_by_id, prompt_profile=corpus.spec.prompt_profile
-    )
+        return RagPromptInjectionAnswerClient(
+            config, chunks_by_id=corpus.chunks_by_id, prompt_profile=corpus.spec.prompt_profile
+        )
+    if config.answer_backend == LMCACHE_BACKEND:
+        from benchmarks.rag.answer_lmcache import RagLMCacheBlendAnswerClient
+
+        return RagLMCacheBlendAnswerClient(
+            config,
+            chunks=corpus.chunks,
+            prompt_profile=corpus.spec.prompt_profile,
+            query_count=len(answered_queries(config, corpus)),
+        )
+    raise ValueError(f"Unsupported answer backend: {config.answer_backend!r}.")
+
+
+def answered_queries(config: RagBenchConfig, corpus: RagCorpus) -> list[RagQuery]:
+    return corpus.queries[: config.max_queries] if config.max_queries else corpus.queries
 
 
 def _judge_client(config: RagBenchConfig) -> ChatClient | None:
@@ -133,14 +144,14 @@ def _answer_queries(
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     with JsonlWriter(config.run_dir / PREDICTIONS_FILE) as writer:
-        for index, query in enumerate(queries, start=1):
+        for query_number, query in enumerate(queries, start=1):
             record = _answer_query(config, query, corpus, retriever, client, judge_client)
             records.append(record)
             writer.write(record)
-            if index % max(1, config.log_every) == 0 or index == len(queries):
+            if query_number % max(1, config.log_every) == 0 or query_number == len(queries):
                 logger.info(
                     "Answered {}/{} queries (last: {} {})",
-                    index,
+                    query_number,
                     len(queries),
                     query.query_id,
                     query.question_type,

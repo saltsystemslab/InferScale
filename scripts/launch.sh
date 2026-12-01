@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Shared implementation, sourced by fixed benchmark workflow scripts.
 _LAUNCH_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/environment.sh
 source "${_LAUNCH_SCRIPT_DIR}/environment.sh"
 
 run_launch() {
   local config_path="$1"
+  if (($# > 1)); then
+    echo "This script takes no arguments; edit ${config_path#"${PROJECT_ROOT}/"}." >&2
+    return 2
+  fi
   cd "${PROJECT_ROOT}"
   load_benchmark_environment "${config_path}"
   local interpreter

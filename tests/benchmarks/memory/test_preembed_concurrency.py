@@ -29,9 +29,6 @@ class FakeBuiltMemory:
     def llm_cache_stats(self) -> dict[str, int]:
         return {"hits": 3, "misses": 4}
 
-    def log_cache_stats(self, sample_id: str) -> None:
-        del sample_id
-
     def close(self) -> None:
         self._closed.append(self.memory.sample_id)
 

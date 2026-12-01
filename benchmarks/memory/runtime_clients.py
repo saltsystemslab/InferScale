@@ -1,5 +1,3 @@
-"""The clients a memory run talks to: the answer backend and the optional judge."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -12,11 +10,10 @@ from benchmarks.common.judge import build_judge_client
 from benchmarks.common.vector_types import SearchHit
 from benchmarks.memory.config import MemoryRunConfig
 from benchmarks.memory.data import ConversationSample, QuestionAnswer
+from benchmarks.memory.protocol import LMCACHE_BACKEND
 
 
 class AnswerClient(Protocol):
-    """What the run stage needs from an answer backend."""
-
     def start_llm(self) -> None: ...
 
     def prepare_sample(self, sample: ConversationSample) -> None: ...
@@ -41,9 +38,14 @@ class AnswerClient(Protocol):
 
 @runtime_checkable
 class KVPrecomputeClient(Protocol):
-    """An answer backend that encodes each sample's KV before vLLM starts."""
-
     def precompute_sample_cache(
+        self, sample: ConversationSample, facts: list[SearchHit]
+    ) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class MemoryWarmupClient(Protocol):
+    def warm_sample_memory(
         self, sample: ConversationSample, facts: list[SearchHit]
     ) -> dict[str, Any]: ...
 
@@ -61,16 +63,24 @@ def build_clients(config: MemoryRunConfig) -> RuntimeClients:
         config.judge_provider,
         config.judge_base_url,
     )
-    answer_client: AnswerClient
+    answer_client = _build_answer_client(config)
+    return RuntimeClients(answer_client=answer_client, judge_client=judge_client_for(config))
+
+
+def _build_answer_client(config: MemoryRunConfig) -> AnswerClient:
     if config.answer_backend == "kv-injection":
         from benchmarks.memory.answer_kv import KVAnswerClient
 
-        answer_client = KVAnswerClient(config)
-    else:
+        return KVAnswerClient(config)
+    if config.answer_backend == "prompt-injection":
         from benchmarks.memory.answer_prompt_injection import PromptInjectionAnswerClient
 
-        answer_client = PromptInjectionAnswerClient(config)
-    return RuntimeClients(answer_client=answer_client, judge_client=judge_client_for(config))
+        return PromptInjectionAnswerClient(config)
+    if config.answer_backend == LMCACHE_BACKEND:
+        from benchmarks.memory.answer_lmcache import LMCacheBlendAnswerClient
+
+        return LMCacheBlendAnswerClient(config)
+    raise ValueError(f"Unsupported answer backend: {config.answer_backend!r}.")
 
 
 def judge_client_for(config: MemoryRunConfig) -> ChatClient | None:

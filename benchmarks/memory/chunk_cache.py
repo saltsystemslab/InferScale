@@ -1,16 +1,3 @@
-"""Disk cache for pre-encoded per-fact KV chunks, one file per LoCoMo sample.
-
-Chunks are deterministic given the encoder model, dtype, max position,
-context window, block size, sample content, and fact catalog content, so runs
-reuse them instead of reloading the HF encoder and re-encoding every fact.
-Retrieval and composition stay live; only the offline precompute is cached.
-The precompute-kv stage fills the cache ahead of time; run-time misses still
-encode and save inline.
-
-torch is imported only through the library payload helpers, so the key
-helpers stay importable and testable on machines without torch.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -36,11 +23,12 @@ from .types import RetrievedFact
 
 CHUNK_CACHE_VERSION = 2
 SCAFFOLD_SLOTS = ("header", "empty_memory", "footer")
+FINGERPRINT_HEX_DIGITS = 20
+HASHED_FIELD_TERMINATOR = b"\x00"
+BYTES_PER_MEGABYTE = 1e6
 
 
 class KVEncodingSettings(Protocol):
-    """The settings that determine a chunk's KV, as both benchmark configs expose them."""
-
     @property
     def model(self) -> str: ...
 
@@ -59,8 +47,6 @@ class KVEncodingSettings(Protocol):
 
 @dataclass(slots=True, frozen=True)
 class ChunkCacheKey:
-    """Everything a cached encode depends on, naming its file and validating its payload."""
-
     model: str
     dtype: str
     context_window: int
@@ -89,7 +75,6 @@ class ChunkCacheKey:
         )
 
     def directory(self, cache_root: Path) -> Path:
-        """The directory shared by every sample encoded with these settings."""
         return (
             Path(cache_root)
             / "kv-chunks"
@@ -99,11 +84,10 @@ class ChunkCacheKey:
         )
 
     def path(self, cache_root: Path) -> Path:
-        name = f"{self.sample_id}-{self.sample_fingerprint}-{self.facts_fingerprint}.pt"
-        return self.directory(cache_root) / name
+        file_name = f"{self.sample_id}-{self.sample_fingerprint}-{self.facts_fingerprint}.pt"
+        return self.directory(cache_root) / file_name
 
     def meta(self) -> dict[str, Any]:
-        """The key as stored in, and validated against, every payload."""
         return {
             "model": self.model,
             "dtype": self.dtype,
@@ -118,8 +102,6 @@ class ChunkCacheKey:
 
 @dataclass(slots=True)
 class CachedSampleEncode:
-    """One sample's cached encode, tensors already on the target device."""
-
     fact_chunks: dict[str, KVChunk]
     scaffold_chunks: dict[str, KVChunk | None]
     cos_table: Any
@@ -127,25 +109,23 @@ class CachedSampleEncode:
 
 
 def facts_fingerprint(facts: Sequence[RetrievedFact]) -> str:
-    """Order-sensitive content hash of the unique kv facts feeding the encode."""
     hasher = hashlib.sha256()
     for fact in facts:
-        for part in (fact.memory_id, fact.text_hash, fact.source_turn_id):
-            hasher.update(part.encode("utf-8"))
-            hasher.update(b"\x00")
-    return hasher.hexdigest()[:20]
+        for identifying_field in (fact.memory_id, fact.text_hash, fact.source_turn_id):
+            hasher.update(identifying_field.encode("utf-8"))
+            hasher.update(HASHED_FIELD_TERMINATOR)
+    return hasher.hexdigest()[:FINGERPRINT_HEX_DIGITS]
 
 
 def scaffold_chunks_match(
     scaffold_chunks: Mapping[str, KVChunk | None], scaffold: ScaffoldTokens
 ) -> bool:
-    """Cached scaffold chunk token ids must equal the live tokenizer's scaffold."""
-    expected = {
+    expected_by_slot = {
         "header": list(scaffold.header_token_ids),
         "empty_memory": list(scaffold.empty_token_ids),
         "footer": list(scaffold.footer_token_ids),
     }
-    for slot, expected_token_ids in expected.items():
+    for slot, expected_token_ids in expected_by_slot.items():
         chunk = scaffold_chunks.get(slot)
         cached_token_ids = list(chunk.token_ids) if chunk is not None else []
         if cached_token_ids != expected_token_ids:
@@ -159,7 +139,6 @@ def payload_is_valid(
     expected_meta: Mapping[str, Any],
     expected_fact_ids: Sequence[str],
 ) -> bool:
-    """Structural validation of a loaded payload, shared by load and tests."""
     if not payload_header_matches(
         payload, version=CHUNK_CACHE_VERSION, expected_meta=expected_meta
     ):
@@ -201,7 +180,7 @@ def save_sample_chunks(
         "Saved KV chunk cache {} ({} fact chunks, {:.1f} MB)",
         path,
         len(fact_chunks),
-        path.stat().st_size / 1e6,
+        path.stat().st_size / BYTES_PER_MEGABYTE,
     )
 
 
@@ -213,13 +192,6 @@ def load_sample_chunks(
     expected_meta: Mapping[str, Any],
     expected_fact_ids: Sequence[str],
 ) -> CachedSampleEncode | None:
-    """The cached encode, or None on any miss.
-
-    Fact chunks land on ``device``; pass "cpu" when they are headed into the
-    pinned-host chunk store so the disk payload never touches the GPU.
-    Scaffold chunks and the RoPE tables land on ``scaffold_device`` (default
-    ``device``) since composition consumes them directly on the GPU.
-    """
     payload = load_torch_payload(path)
     if payload is None:
         return None

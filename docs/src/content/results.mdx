@@ -14,10 +14,10 @@ The [benchmarks](#benchmarks) section shows how to reproduce them.
   plate
   size="wide"
   src={latencyFigure}
-  width={1657}
-  height={515}
+  width={1650}
+  height={822}
   alt="Latency versus top-k for Llama-3.1-8B, Mistral-7B, and Qwen2.5-7B on a log scale. InferScale's time-to-first-token stays below 20 ms at every k, while Mem0's grows with k; query-to-first-token latency shows the same gap."
-  caption={<>Engine time-to-first-token (solid) and end-to-end query-to-first-token latency, which adds retrieval (dashed), on a log scale. InferScale's curves for every window <i>w</i> overlap within 1 ms, so <i>w</i> = 5 is shown.</>}
+  caption={<>Engine time-to-first-token (solid) and end-to-end query-to-first-token latency, which adds retrieval (dashed), on a log scale. InferScale is shown at <i>w</i> = 50.</>}
 />
 
 InferScale keeps TTFT nearly flat as more memory is retrieved, while Mem0's prefill latency grows with *k*.
@@ -38,20 +38,20 @@ With *w* of 20 or more, accuracy is flat-to-rising in *k* and comes within a few
   plate
   size="wide"
   src={throughputFigure}
-  width={1659}
-  height={507}
+  width={1650}
+  height={527}
   alt="Throughput versus concurrent users, from 10 to 100, for Llama-3.1-8B, Mistral-7B, and Qwen2.5-7B. InferScale, with GPU or CPU-offloaded KV, climbs to about 100 queries per second or more at 100 users, while Mem0 stays below 40."
   caption="Queries per second as concurrent users grow, with InferScale's KV on the GPU and offloaded to CPU memory."
 />
 
-InferScale's throughput scales near-linearly with the number of concurrent users, while Mem0 saturates early.
+InferScale's throughput keeps rising with the number of concurrent users, while Mem0 saturates early.
 
 ### Memory footprint
 
-Average storage per conversation, in megabytes:
+Median storage per conversation, in megabytes:
 
-| Model | Jasper index (GPU) | Fact-ID map (CPU) | Fact KV (GPU) |
+| Model | Jasper index (GPU) | Fact-ID map (GPU) | Fact KV (GPU) |
 | --- | ---: | ---: | ---: |
-| Llama-3.1-8B | 13.50 | 7.97 | 4,796.67 |
-| Mistral-7B v0.3 | 13.50 | 3.02 | 2,257.44 |
-| Qwen2.5-7B | 13.50 | 6.48 | 1,780.10 |
+| Llama-3.1-8B | 13.50 | 0.052 | 5,225.97 |
+| Mistral-7B v0.3 | 13.50 | 0.019 | 2,410.15 |
+| Qwen2.5-7B | 13.50 | 0.046 | 1,869.64 |

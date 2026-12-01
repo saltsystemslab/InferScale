@@ -1,12 +1,3 @@
-"""Settings of one throughput run, flattened from the authored JSON and the runtime layout.
-
-A run is authored as a JSON file under configs/memory/throughput whose
-``inferscale`` section is the library configuration. The runner writes the
-flattened settings to ``config.json`` in the run directory, and every worker
-subprocess restores them from there so each measurement uses exactly the
-settings of the run.
-"""
-
 from __future__ import annotations
 
 import math
@@ -35,6 +26,16 @@ from benchmarks.common.json_fields import (
     section_of,
     str_list,
 )
+from benchmarks.common.lmcache.config import (
+    ADAPTERS,
+    DEFAULT_ADAPTER,
+    DEFAULT_BLEND_CHECK_LAYERS,
+    DEFAULT_BLEND_RECOMPUTE_RATIO,
+    DEFAULT_BLEND_SPECIAL_STR,
+    DEFAULT_CHUNK_SIZE,
+    LMCacheConfig,
+    parse_lmcache_config,
+)
 from inferscale.v1.config import KV_DTYPES, EngineConfig
 from inferscale.v1.index.jasper import MAX_JASPER_BEAM_WIDTH
 from inferscale.v1.kv.connector_utils import (
@@ -44,13 +45,15 @@ from inferscale.v1.kv.connector_utils import (
 )
 
 BENCHMARK_NAME = "memory-throughput"
-ALL_CONDITIONS = ("mem0_qdrant", "mem0_jasper", "kv_injection")
-# Which vector backend a condition retrieves with. kv_injection performs the
-# same Jasper top-k search as mem0_jasper and injects the retrieved chunks'
-# KV instead of their text.
+LMCACHE_CONDITION = "lmcache_blend"
+ALL_CONDITIONS = ("mem0_qdrant", "mem0_jasper", LMCACHE_CONDITION, "kv_injection")
+DEFAULT_CONDITIONS = tuple(
+    condition for condition in ALL_CONDITIONS if condition != LMCACHE_CONDITION
+)
 CONDITION_VECTOR_BACKENDS = {
     "mem0_qdrant": "qdrant",
     "mem0_jasper": "jasper",
+    LMCACHE_CONDITION: "qdrant",
     "kv_injection": "jasper",
 }
 DEFAULT_USER_COUNTS = (50, 100, 150, 200)
@@ -64,8 +67,6 @@ DEFAULT_SEED = 42
 DEFAULT_LOG_LEVEL = "INFO"
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 REDACTED_API_KEY = "<redacted>"
-# The runner hands the embedding key to its workers through the environment,
-# never through the snapshot on disk.
 WORKER_API_KEY_VARIABLE = "LOCOMO_THROUGHPUT_EMBEDDING_API_KEY"
 PATH_FIELDS = (
     "results_dir",
@@ -94,6 +95,7 @@ RUN_KEYS = (
     "kv_chunk_cache_enabled",
     "inferscale",
     "mem0",
+    "lmcache",
     "sweeps",
 )
 SWEEP_KEYS = ("run_prefix", "conditions", "kv_store_backend", "kv_staging_slots")
@@ -110,7 +112,7 @@ class ThroughputConfig:
     memory_llm_cache_dir: Path
     local_store_dir: Path
     dataset_path: Path = Path(DEFAULT_DATASET_PATH)
-    conditions: tuple[str, ...] = ALL_CONDITIONS
+    conditions: tuple[str, ...] = DEFAULT_CONDITIONS
     user_counts: tuple[int, ...] = DEFAULT_USER_COUNTS
     requests_per_user: int = DEFAULT_REQUESTS_PER_USER
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
@@ -135,13 +137,18 @@ class ThroughputConfig:
     embedding_base_url: str | None = None
     embedding_cache_enabled: bool = True
     memory_llm_provider: str = "vllm"
-    # Mem0 fact extraction always uses the answer model; None resolves to it.
     memory_llm_model: str | None = None
     memory_llm_base_url: str | None = DEFAULT_EXTRACTION_LLM_BASE_URL
     jasper_n_neighbors: int = 64
     jasper_alpha: float = 1.0
     jasper_workspace_budget: str = "10GB"
     jasper_beam_width: int = 64
+    lmcache_max_local_cpu_size_gb: float | None = None
+    lmcache_chunk_size: int = DEFAULT_CHUNK_SIZE
+    lmcache_blend_recompute_ratio: float = DEFAULT_BLEND_RECOMPUTE_RATIO
+    lmcache_blend_check_layers: tuple[int, ...] = DEFAULT_BLEND_CHECK_LAYERS
+    lmcache_blend_special_str: str = DEFAULT_BLEND_SPECIAL_STR
+    lmcache_adapter: str = DEFAULT_ADAPTER
 
     def __post_init__(self) -> None:
         if self.memory_llm_model is None:
@@ -171,48 +178,51 @@ class ThroughputConfig:
         )
 
     def to_jsonable(self) -> dict[str, Any]:
-        """The snapshot written to the run directory; the API key is never written out."""
-        data = asdict(self)
+        settings = asdict(self)
         for name in PATH_FIELDS:
-            data[name] = str(data[name])
-        data["conditions"] = list(self.conditions)
-        data["user_counts"] = list(self.user_counts)
-        if data["embedding_api_key"]:
-            data["embedding_api_key"] = REDACTED_API_KEY
-        return data
+            settings[name] = str(settings[name])
+        settings["conditions"] = list(self.conditions)
+        settings["user_counts"] = list(self.user_counts)
+        settings["lmcache_blend_check_layers"] = list(self.lmcache_blend_check_layers)
+        if settings["embedding_api_key"]:
+            settings["embedding_api_key"] = REDACTED_API_KEY
+        return settings
 
     @classmethod
     def from_json_file(cls, path: str | Path) -> ThroughputConfig:
-        """Restore the flattened snapshot the runner wrote, not an authored run file."""
         where = "throughput worker snapshot"
-        data = load_json_object(path)
-        reject_unknown_keys(data, FIELD_NAMES, where)
+        snapshot = load_json_object(path)
+        reject_unknown_keys(snapshot, FIELD_NAMES, where)
         for name in ("model", "model_label", "run_id"):
-            require(data, name, str, where)
+            require(snapshot, name, str, where)
         for name in PATH_FIELDS:
-            data[name] = Path(require(data, name, str, where))
-        data["conditions"] = str_list(data, "conditions", where)
-        data["user_counts"] = int_list(data, "user_counts", where)
-        if data.get("embedding_api_key") == REDACTED_API_KEY:
-            data["embedding_api_key"] = (
+            snapshot[name] = Path(require(snapshot, name, str, where))
+        snapshot["conditions"] = str_list(snapshot, "conditions", where)
+        snapshot["user_counts"] = int_list(snapshot, "user_counts", where)
+        snapshot["lmcache_blend_check_layers"] = int_list(
+            snapshot, "lmcache_blend_check_layers", where
+        )
+        if snapshot.get("embedding_api_key") == REDACTED_API_KEY:
+            snapshot["embedding_api_key"] = (
                 os.environ.get(WORKER_API_KEY_VARIABLE) or embedding_api_key()
             )
-        return cls(**data)
+        return cls(**snapshot)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any], *, runtime: RuntimeConfig) -> ThroughputConfig:
-        """Build a run from authored JSON or a materialized sweep cell."""
         where = BENCHMARK_NAME
         reject_unknown_keys(data, RUN_KEYS, where)
-        benchmark = optional(data, "benchmark", str, where, where)
-        if benchmark != where:
-            raise ConfigError(f"Expected benchmark {where!r}, got {benchmark!r}.")
+        benchmark = optional(data, "benchmark", str, BENCHMARK_NAME, where)
+        if benchmark != BENCHMARK_NAME:
+            raise ConfigError(f"Expected benchmark {BENCHMARK_NAME!r}, got {benchmark!r}.")
         model_name = require(data, "model", str, where).strip()
         if not model_name:
             raise ConfigError(f"{where}.model must be non-empty.")
         run = _run_settings(data, where)
         library = _library_config(data, runtime, model_name, run, where)
-        _validate_sweeps(section_of(data, "sweeps", where, required=False))
+        sweeps = section_of(data, "sweeps", where, required=False)
+        _validate_sweeps(sweeps)
+        lmcache = _lmcache_settings(data, run["conditions"], sweeps, where)
         label = runtime.model_label(model_name)
         layout = runtime.layout
         results_dir = optional(data, "results_dir", str, str(layout.results_root), where)
@@ -231,18 +241,34 @@ class ThroughputConfig:
             memory_llm_base_url=_extraction_endpoint(data, where),
             **run,
             **_library_fields(library),
+            **_lmcache_fields(lmcache),
         )
 
 
-FIELD_NAMES = tuple(item.name for item in fields(ThroughputConfig))
+FIELD_NAMES = tuple(field.name for field in fields(ThroughputConfig))
 
 
 def condition_vector_backend(condition: str) -> str:
     return CONDITION_VECTOR_BACKENDS[condition]
 
 
+def lmcache_config(config: ThroughputConfig) -> LMCacheConfig:
+    if config.lmcache_max_local_cpu_size_gb is None:
+        raise ConfigError(
+            f"{BENCHMARK_NAME}.lmcache.max_local_cpu_size_gb is required for the "
+            f"{LMCACHE_CONDITION} condition."
+        )
+    return LMCacheConfig(
+        max_local_cpu_size_gb=config.lmcache_max_local_cpu_size_gb,
+        chunk_size=config.lmcache_chunk_size,
+        blend_recompute_ratio=config.lmcache_blend_recompute_ratio,
+        blend_check_layers=tuple(config.lmcache_blend_check_layers),
+        blend_special_str=config.lmcache_blend_special_str,
+        adapter=config.lmcache_adapter,
+    )
+
+
 def jasper_effective_beam_width(config: ThroughputConfig) -> int:
-    """Jasper searches at least top_k wide so every retrieved fact is a candidate."""
     return max(config.jasper_beam_width, config.top_k)
 
 
@@ -255,14 +281,12 @@ def default_run_id(model_label: str) -> str:
 
 
 def load_throughput_config(path: str | Path, runtime: RuntimeConfig) -> ThroughputConfig:
-    """Load benchmark settings from JSON and storage and model defaults from the runtime JSON."""
     return ThroughputConfig.from_dict(load_json_object(path), runtime=runtime)
 
 
 def _run_settings(data: Mapping[str, Any], where: str) -> dict[str, Any]:
-    """The workload and cache switches authored at the top level of the run JSON."""
     return {
-        "conditions": str_list(data, "conditions", where, default=ALL_CONDITIONS),
+        "conditions": str_list(data, "conditions", where, default=DEFAULT_CONDITIONS),
         "user_counts": int_list(data, "user_counts", where, default=DEFAULT_USER_COUNTS),
         "requests_per_user": optional(
             data, "requests_per_user", int, DEFAULT_REQUESTS_PER_USER, where
@@ -287,7 +311,6 @@ def _library_config(
     run: Mapping[str, Any],
     where: str,
 ) -> Any:
-    """The validated ``inferscale`` section, with the parts the protocol fixes rejected."""
     library = inferscale_section(
         data,
         model=runtime.resolve_model(model_name),
@@ -295,28 +318,31 @@ def _library_config(
         context_window=run["context_window"],
         where=where,
     )
-    nested = section_of(data, "inferscale", where)
-    nested_where = f"{where}.inferscale"
-    if "prompt" in nested:
-        raise ConfigError(f"{nested_where}.prompt is fixed by the benchmark protocol.")
-    embedding = section_of(nested, "embedding", nested_where, required=False)
+    section = section_of(data, "inferscale", where)
+    section_where = f"{where}.inferscale"
+    if "prompt" in section:
+        raise ConfigError(f"{section_where}.prompt is fixed by the benchmark protocol.")
+    embedding = section_of(section, "embedding", section_where, required=False)
     if "batch_size" in embedding:
         raise ConfigError(
-            f"{nested_where}.embedding.batch_size is not supported; Mem0 replays individual facts."
+            f"{section_where}.embedding.batch_size is not supported; Mem0 replays individual facts."
         )
-    generation = section_of(nested, "generation", nested_where, required=False)
-    fixed = {"max_tokens": run["max_output_tokens"], "temperature": 0.0, "top_p": 1.0}
-    for key, expected in fixed.items():
+    generation = section_of(section, "generation", section_where, required=False)
+    fixed_generation = {
+        "max_tokens": run["max_output_tokens"],
+        "temperature": 0.0,
+        "top_p": 1.0,
+    }
+    for key, expected in fixed_generation.items():
         if key in generation and generation[key] != expected:
             raise ConfigError(
-                f"{nested_where}.generation.{key} must be {expected!r}; throughput uses "
+                f"{section_where}.generation.{key} must be {expected!r}; throughput uses "
                 "fixed-length deterministic generation configured by max_output_tokens."
             )
     return library
 
 
 def _library_fields(library: Any) -> dict[str, Any]:
-    """The flattened engine, KV, embedding, and index settings of the library section."""
     return {
         "kv_gpu_memory_utilization": library.engine.gpu_memory_utilization,
         "kv_max_model_len": library.engine.max_model_len,
@@ -337,6 +363,32 @@ def _library_fields(library: Any) -> dict[str, Any]:
     }
 
 
+def _lmcache_settings(
+    data: Mapping[str, Any], conditions: tuple[str, ...], sweeps: Mapping[str, Any], where: str
+) -> LMCacheConfig | None:
+    if data.get("lmcache") is not None:
+        return parse_lmcache_config(section_of(data, "lmcache", where), f"{where}.lmcache")
+    sweep_conditions = [
+        condition for sweep in sweeps.values() for condition in sweep.get("conditions") or ()
+    ]
+    if LMCACHE_CONDITION in conditions or LMCACHE_CONDITION in sweep_conditions:
+        raise ConfigError(f"{where}.lmcache is required when {LMCACHE_CONDITION} is a condition.")
+    return None
+
+
+def _lmcache_fields(lmcache: LMCacheConfig | None) -> dict[str, Any]:
+    if lmcache is None:
+        return {}
+    return {
+        "lmcache_max_local_cpu_size_gb": lmcache.max_local_cpu_size_gb,
+        "lmcache_chunk_size": lmcache.chunk_size,
+        "lmcache_blend_recompute_ratio": lmcache.blend_recompute_ratio,
+        "lmcache_blend_check_layers": tuple(lmcache.blend_check_layers),
+        "lmcache_blend_special_str": lmcache.blend_special_str,
+        "lmcache_adapter": lmcache.adapter,
+    }
+
+
 def _extraction_endpoint(data: Mapping[str, Any], where: str) -> str | None:
     mem0 = section_of(data, "mem0", where, required=False)
     mem0_where = f"{where}.mem0"
@@ -351,7 +403,9 @@ def _validate_sweeps(sweeps: Mapping[str, Any]) -> None:
         reject_unknown_keys(sweep, SWEEP_KEYS, where)
         if not optional(sweep, "run_prefix", str, "throughput", where).strip():
             raise ConfigError(f"{where}.run_prefix must be non-empty.")
-        _validate_conditions(str_list(sweep, "conditions", where, default=ALL_CONDITIONS), where)
+        _validate_conditions(
+            str_list(sweep, "conditions", where, default=DEFAULT_CONDITIONS), where
+        )
         backend = optional(sweep, "kv_store_backend", str, DEFAULT_KV_STORE_BACKEND, where)
         if backend not in KNOWN_KV_STORE_BACKENDS:
             raise ConfigError(f"{where}.kv_store_backend must be one of {KNOWN_KV_STORE_BACKENDS}.")
@@ -378,6 +432,7 @@ _POSITIVE_INT_FIELDS = (
     "kv_staging_slots",
     "jasper_n_neighbors",
     "jasper_beam_width",
+    "lmcache_chunk_size",
 )
 _NON_NEGATIVE_INT_FIELDS = ("warmup_batches", "context_window", "seed")
 _BOOL_FIELDS = ("kv_enable_prefix_caching", "kv_chunk_cache_enabled", "embedding_cache_enabled")
@@ -394,13 +449,14 @@ _TEXT_FIELDS = (
     "memory_llm_provider",
     "memory_llm_model",
     "jasper_workspace_budget",
+    "lmcache_blend_special_str",
+    "lmcache_adapter",
 )
 _OPTIONAL_TEXT_FIELDS = ("embedding_api_key", "embedding_base_url", "memory_llm_base_url")
 _POSITIVE_NUMBER_FIELDS = ("kv_gpu_memory_utilization", "jasper_alpha")
 
 
 def _validate_config(config: ThroughputConfig) -> None:
-    """Check field types and ranges; snapshots restored from JSON arrive untyped."""
     where = BENCHMARK_NAME
     _validate_field_types(asdict(config), where)
     if config.kv_gpu_memory_utilization >= 1:
@@ -415,6 +471,7 @@ def _validate_config(config: ThroughputConfig) -> None:
         raise ConfigError(f"{where}.log_level must be one of {', '.join(LOG_LEVELS)}.")
     _validate_conditions(config.conditions, where)
     _validate_user_counts(config.user_counts, where)
+    _validate_lmcache_fields(config, where)
     uses_jasper = any(
         condition_vector_backend(condition) == "jasper" for condition in config.conditions
     )
@@ -422,31 +479,63 @@ def _validate_config(config: ThroughputConfig) -> None:
         raise ConfigError(f"Effective Jasper beam width must be at most {MAX_JASPER_BEAM_WIDTH}.")
 
 
-def _validate_field_types(data: Mapping[str, Any], where: str) -> None:
+def _validate_field_types(settings: Mapping[str, Any], where: str) -> None:
     for name in _POSITIVE_INT_FIELDS:
-        if require(data, name, int, where) < 1:
+        if require(settings, name, int, where) < 1:
             raise ConfigError(f"{where}.{name} must be at least 1.")
     for name in _NON_NEGATIVE_INT_FIELDS:
-        if require(data, name, int, where) < 0:
+        if require(settings, name, int, where) < 0:
             raise ConfigError(f"{where}.{name} must be at least 0.")
     for name in _BOOL_FIELDS:
-        require(data, name, bool, where)
+        require(settings, name, bool, where)
     for name in _TEXT_FIELDS:
-        if not require(data, name, str, where).strip():
+        if not require(settings, name, str, where).strip():
             raise ConfigError(f"{where}.{name} must be non-empty.")
     for name in _OPTIONAL_TEXT_FIELDS:
-        if data[name] is not None:
-            require(data, name, str, where)
+        if settings[name] is not None:
+            require(settings, name, str, where)
     for name in _POSITIVE_NUMBER_FIELDS:
-        value = require(data, name, (int, float), where)
-        if not math.isfinite(value) or value <= 0:
+        number = require(settings, name, (int, float), where)
+        if not math.isfinite(number) or number <= 0:
             raise ConfigError(f"{where}.{name} must be a finite positive number.")
 
 
+def _validate_lmcache_fields(config: ThroughputConfig, where: str) -> None:
+    size = config.lmcache_max_local_cpu_size_gb
+    if size is not None and not (_is_number(size) and math.isfinite(size) and size > 0):
+        raise ConfigError(
+            f"{where}.lmcache_max_local_cpu_size_gb must be a finite positive number."
+        )
+    ratio = config.lmcache_blend_recompute_ratio
+    if not (_is_number(ratio) and math.isfinite(ratio) and 0 <= ratio <= 1):
+        raise ConfigError(f"{where}.lmcache_blend_recompute_ratio must be between 0 and 1.")
+    layers = config.lmcache_blend_check_layers
+    distinct_layers = (
+        isinstance(layers, tuple)
+        and bool(layers)
+        and all(_is_index(layer) for layer in layers)
+        and len(set(layers)) == len(layers)
+    )
+    if not distinct_layers:
+        raise ConfigError(
+            f"{where}.lmcache_blend_check_layers must be distinct non-negative integers."
+        )
+    if config.lmcache_adapter not in ADAPTERS:
+        raise ConfigError(f"{where}.lmcache_adapter must be one of {ADAPTERS}.")
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _is_index(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def _validate_user_counts(user_counts: tuple[int, ...], where: str) -> None:
-    valid = all(
+    all_positive_integers = all(
         isinstance(count, int) and not isinstance(count, bool) and count >= 1
         for count in user_counts
     )
-    if not user_counts or not valid or len(set(user_counts)) != len(user_counts):
+    if not user_counts or not all_positive_integers or len(set(user_counts)) != len(user_counts):
         raise ConfigError(f"{where}.user_counts must be distinct positive integers.")

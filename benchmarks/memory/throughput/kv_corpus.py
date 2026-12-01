@@ -1,12 +1,3 @@
-"""The kv_injection corpus: every sample's fact chunks encoded into chunk stores before vLLM starts.
-
-The HF encoder cannot share the GPU with vLLM, so the corpus is built first,
-through the same per-sample precompute the accuracy benchmark uses (the disk
-cache when enabled, otherwise encode and save), and the model weights are
-released before anything else is allocated. Only the chunk stores, the
-scaffold chunks, and the RoPE tables stay resident for composition.
-"""
-
 from __future__ import annotations
 
 import time
@@ -30,8 +21,6 @@ from inferscale.v1.protocols import ChunkStore
 
 @dataclass(frozen=True, slots=True)
 class CorpusStats:
-    """Chunk store residency and host-to-device transfer totals for the result row."""
-
     host_mb: float
     h2d_bytes: int
     h2d_avg_ms: float
@@ -41,33 +30,28 @@ class CorpusStats:
 
     @classmethod
     def from_stores(cls, stores: Sequence[ChunkStore]) -> CorpusStats:
-        """Totals over the stores.
-
-        Additive counters are summed, latency averages are weighted by transfer
-        count, and the p95 is the largest store's, so with one store (the
-        single-conversation workload) every figure is that store's own.
-        """
         summaries = [store.get_bench_summary() for store in stores]
-        transfers = [int(summary.get("total_transfers", 0)) for summary in summaries]
-        total_transfers = sum(transfers)
+        transfers_per_store = [int(summary.get("total_transfers", 0)) for summary in summaries]
+        total_transfers = sum(transfers_per_store)
 
-        def weighted(key: str) -> float:
+        def transfer_weighted_average(key: str) -> float:
             if not total_transfers:
                 return 0.0
             weighted_sum = sum(
-                float(summary.get(key, 0.0)) * count for summary, count in zip(summaries, transfers)
+                float(summary.get(key, 0.0)) * transfers
+                for summary, transfers in zip(summaries, transfers_per_store)
             )
             return weighted_sum / total_transfers
 
         return cls(
             host_mb=sum(float(store.get_stats().get("total_host_mb", 0.0)) for store in stores),
             h2d_bytes=sum(int(summary.get("total_bytes_transferred", 0)) for summary in summaries),
-            h2d_avg_ms=weighted("avg_h2d_latency_ms"),
+            h2d_avg_ms=transfer_weighted_average("avg_h2d_latency_ms"),
             h2d_p95_ms=max(
                 (float(summary.get("p95_h2d_latency_ms", 0.0)) for summary in summaries),
                 default=0.0,
             ),
-            h2d_overlap_ratio=weighted("avg_overlap_ratio"),
+            h2d_overlap_ratio=transfer_weighted_average("avg_overlap_ratio"),
             staging_stall_ms=sum(
                 float(summary.get("total_staging_stall_ms", 0.0)) for summary in summaries
             ),
@@ -76,8 +60,6 @@ class CorpusStats:
 
 @dataclass(slots=True)
 class PrecomputedCorpus:
-    """Every sample's composer with its chunks in the store, plus what the later phases need."""
-
     composers: dict[str, SampleComposer]
     precompute: SamplePrecompute
     tokenizer: Any
@@ -111,27 +93,27 @@ def precompute_corpus(
     samples: Sequence[ConversationSample],
     facts_by_sample: Mapping[str, tuple[MemoryFact, ...]],
 ) -> PrecomputedCorpus:
-    """Encode or load every sample's chunks, then release the encoder weights."""
     started = time.perf_counter()
     precompute = SamplePrecompute(config)
     composers: dict[str, SampleComposer] = {}
     try:
-        for number, sample in enumerate(samples, start=1):
+        for sample_number, sample in enumerate(samples, start=1):
             hits = fact_catalog_hits(facts_by_sample[sample.sample_id])
             composer, cache_hit = precompute.precompute(sample, hits)
             composers[sample.sample_id] = composer
             logger.info(
                 "kv_injection: {} sample {}/{} ({} facts)",
                 "loaded" if cache_hit else "encoded",
-                number,
+                sample_number,
                 len(samples),
                 len(composer.chunks),
             )
-        first = composers[samples[0].sample_id]
-        # Read before the weights are released: releasing drops the encoder's tokenizer.
-        tokenizer = first.encoder.tokenizer
-        probe_token_ids = encode_text_no_special(tokenizer, TOKENIZER_PARITY_PROBE_TEXT)
-        footprint = corpus_footprint(first)
+        first_composer = composers[samples[0].sample_id]
+        tokenizer_before_release = first_composer.encoder.tokenizer
+        probe_token_ids = encode_text_no_special(
+            tokenizer_before_release, TOKENIZER_PARITY_PROBE_TEXT
+        )
+        footprint = corpus_footprint(first_composer)
     except BaseException:
         for composer in composers.values():
             composer.close()
@@ -142,7 +124,7 @@ def precompute_corpus(
     return PrecomputedCorpus(
         composers=composers,
         precompute=precompute,
-        tokenizer=tokenizer,
+        tokenizer=tokenizer_before_release,
         probe_token_ids=probe_token_ids,
         footprint=footprint,
         precompute_time_s=time.perf_counter() - started,
@@ -150,7 +132,6 @@ def precompute_corpus(
 
 
 def corpus_footprint(composer: SampleComposer) -> CorpusFootprint:
-    """The size of one sample's encoded chunks, as the projection needs it."""
     header, footer = composer.header_chunk, composer.footer_chunk
     if header is None or footer is None:
         raise RuntimeError("The precomputed sample has no scaffold chunks.")
@@ -163,6 +144,5 @@ def corpus_footprint(composer: SampleComposer) -> CorpusFootprint:
 
 
 def release_cuda_memory() -> None:
-    """Return freed blocks to the driver; Jasper allocates its graphs outside torch's allocator."""
     torch.cuda.synchronize()
     torch.cuda.empty_cache()

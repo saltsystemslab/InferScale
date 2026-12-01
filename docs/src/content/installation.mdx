@@ -31,6 +31,16 @@ cp .env.example .env
 ```bash
 bash scripts/setup_remote.sh
 ```
+
+The script extracts only the Llama fact catalog.
+To run the four-model memory or throughput sweep, extract the other three catalogs as well.
+
+```bash
+bash scripts/individual/extract_mistral.sh
+bash scripts/individual/extract_qwen.sh
+bash scripts/individual/extract_qwen3-14b.sh
+```
+
 Load the credentials and runtime paths into your shell, then activate the environment:
 
 ```bash

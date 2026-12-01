@@ -1,4 +1,3 @@
-import architectureFigure from '../assets/paper/architecture.svg'
 import overviewFigure from '../assets/paper/overview.svg'
 import ropeEncodingFigure from '../assets/paper/rope-encoding.svg'
 import { Figure } from '../components/Figure'
@@ -16,23 +15,13 @@ It plugs into vLLM through the KV-connector interface, so InferScale requires ne
   plate
   size="wide"
   src={overviewFigure}
-  width={858}
-  height={500}
-  alt="Diagram comparing Mem0 with InferScale. Mem0 keeps its memory store on the CPU, sends retrieved text over PCIe, and prefills memory plus query on the GPU. InferScale encodes the conversation history offline into a GPU KV store next to the Jasper index; at request time only the query crosses PCIe, and the GPU retrieves KV, applies chunked RoPE, injects the KV, and prefills only the query."
-  caption="Mem0 delivers retrieved memory as prompt text and prefills all of it on every request, so TTFT grows with the amount retrieved. InferScale keeps the Jasper index and the pre-RoPE KV store on the GPU, so only the query tokens cross PCIe and are prefilled."
+  width={512}
+  height={257}
+  alt="Pipeline diagram. A prompt-injection baseline row shows Mem0's CPU retrieval, the retrieved text, and the prefill of memory plus query. Offline, InferScale embeds each memory fact and encodes it with its preceding conversation turns, retaining only the fact's pre-RoPE K and V. Online, in the GPU-resident configuration, semantic search over the Jasper index returns the top-k fact IDs, their KV is gathered from the KV store, positioned by chunked RoPE, and injected into vLLM's paged cache, and the query is prefilled while attending to the injected memory."
+  caption="Mem0 delivers retrieved memory as prompt text and prefills all of it on every request. InferScale encodes each fact once offline, keeps the Jasper index and the pre-RoPE KV store on the GPU, and at request time injects the retrieved facts' KV, so only the query is prefilled."
 />
 
 ### Architecture
-
-<Figure
-  plate
-  size="wide"
-  src={architectureFigure}
-  width={901}
-  height={571}
-  alt="Offline, Mem0 extracts facts from a LoCoMo conversation; each fact gets a retrieval embedding in the Jasper GPU vector store and a context-window encoding stored as pre-RoPE K and raw V in the HBM KV fact store, joined by a fact-ID map. At serving time, seven numbered steps embed the query, search Jasper, map the hits to fact ids, fetch their KV, apply chunked RoPE, scatter-copy the KV into vLLM's paged cache, and run paged attention to decode the response."
-  caption={<>Offline, each extracted fact is embedded and put into the GPU vector store, and a pre-RoPE key/value tensor from the answer model, computed with a window of <i>w</i> preceding turns is calculated. At serving time, the top-<i>k</i> retrieved facts are resolved to their KV, positioned by chunked RoPE, and scatter-copied into the paged cache ahead of the query.</>}
-/>
 
 For a given query:
 
@@ -61,8 +50,8 @@ The window is used only while precomputing and does not add to inference latency
   plate
   size="narrow"
   src={ropeEncodingFigure}
-  width={333}
-  height={402}
-  alt="Top: context-window encoding prefills the prior turn 'Adopted Rex' together with turn t, 'He walks', and keeps only turn t's pre-RoPE K and raw V in the HBM KV store. Bottom: chunked RoPE takes the retrieved chunks 'He walks' and 'Vet Fri', gives them contiguous positions 0 to 3 with the query at 4, rotates each key by its position, and writes them into vLLM's paged KV cache."
-  caption={<>Top: context-window encoding prefills <i>t</i> behind its preceding turns but keeps only <i>t</i>'s pre-RoPE <i>K</i> and raw <i>V</i>, so the stored KV can condition “He” on “Rex” without adding the context to each request. Bottom: chunked RoPE stores retrieved chunks without positions, then gives them contiguous positions at injection and rotates their keys on the fly.</>}
+  width={248}
+  height={252}
+  alt="Top: context-window encoding gives the serving model the source window, 'I adopted a dog named Rex.', followed by fact A, 'He walks every morning.', discards the source-window KV, and retains fact A's pre-RoPE K and V at every layer. Bottom: chunked RoPE takes the retrieved fact states A and B, assigns the instruction positions 0 to 1, fact A 2 to 4, fact B 5 to 6, and the query 7 onward, rotates the fact keys for those positions, and inserts the fact KV into vLLM's cache before the query is prefilled."
+  caption={<>The two techniques on an example. Top: context-window encoding encodes the fact behind its source window but keeps only the fact's pre-RoPE <i>K</i> and <i>V</i>. Bottom: chunked RoPE provides the retrieved facts contiguous positions after the instruction prefix and rotates their keys for those positions.</>}
 />

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Shared implementation, sourced by fixed workflow scripts.
 _ENV_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "${_ENV_SCRIPT_DIR}/.." && pwd)"
 

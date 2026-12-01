@@ -1,11 +1,3 @@
-"""The runtime JSON file and the credentials that accompany it.
-
-``configs/runtime.json`` describes the machine: storage roots, build settings,
-model aliases, the judge server, and environment variables to export. Each
-benchmark has its own JSON files under ``configs/`` that reference models by
-alias. Credentials are the one thing read from the environment (``.env``).
-"""
-
 from __future__ import annotations
 
 import os
@@ -40,6 +32,7 @@ EXTRACTION_LLM_API_KEY_ENV = "EXTRACTION_LLM_API_KEY"
 DEFAULT_EXTRACTION_LLM_BASE_URL = "http://localhost:8000/v1"
 REDACTED = "<redacted>"
 
+WHERE = "runtime"
 RUNTIME_SECTIONS = (
     "storage",
     "build",
@@ -48,12 +41,19 @@ RUNTIME_SECTIONS = (
     "judge_server",
     "environment",
 )
+STORAGE_WHERE = f"{WHERE}.storage"
+STORAGE_KEYS = (
+    "runtime_root",
+    "cache_root",
+    "results_root",
+    "tmp_dir",
+    "mem0_dir",
+    "local_store_dir",
+)
 
 
 @dataclass(slots=True, frozen=True)
 class BuildConfig:
-    """Installation settings consumed by scripts/setup_remote.sh."""
-
     cuda_module: str = ""
     pytorch_index: str = "https://download.pytorch.org/whl/cu128"
     jasper_cuda_architectures: str = "native"
@@ -63,8 +63,6 @@ class BuildConfig:
 
 @dataclass(slots=True, frozen=True)
 class JudgeServerConfig:
-    """The local vLLM judge server started by scripts/serve_vllm.sh."""
-
     model: str = "google/gemma-2-9b-it"
     base_url: str = "http://127.0.0.1:8000/v1"
     api_key: str = "token-abc123"
@@ -89,8 +87,8 @@ class RuntimeConfig:
 
     @classmethod
     def from_json(cls, path: str | Path, *, root: Path | None = None) -> RuntimeConfig:
-        target = Path(path)
-        return cls.from_dict(load_json_object(target), path=target, root=root)
+        runtime_path = Path(path)
+        return cls.from_dict(load_json_object(runtime_path), path=runtime_path, root=root)
 
     @classmethod
     def from_dict(
@@ -100,42 +98,28 @@ class RuntimeConfig:
         path: str | Path = "runtime.json",
         root: Path | None = None,
     ) -> RuntimeConfig:
-        where = "runtime"
         project = root if root is not None else project_root()
-        reject_unknown_keys(data, RUNTIME_SECTIONS, where)
-        storage = _storage_config(section_of(data, "storage", where, required=False), project)
+        reject_unknown_keys(data, RUNTIME_SECTIONS, WHERE)
+        storage = _storage_config(_optional_section(data, "storage"), project)
         return cls(
             storage=storage,
             layout=resolve_layout(storage, root=project),
-            build=parse_dataclass_section(
-                section_of(data, "build", where, required=False), BuildConfig, f"{where}.build"
-            ),
-            models=string_map(section_of(data, "models", where, required=False), f"{where}.models"),
-            reasoning_parsers=string_map(
-                section_of(data, "reasoning_parsers", where, required=False),
-                f"{where}.reasoning_parsers",
-            ),
-            judge_server=parse_dataclass_section(
-                section_of(data, "judge_server", where, required=False),
-                JudgeServerConfig,
-                f"{where}.judge_server",
-            ),
-            environment=string_map(
-                section_of(data, "environment", where, required=False), f"{where}.environment"
-            ),
+            build=_dataclass_section(data, "build", BuildConfig),
+            models=_string_section(data, "models"),
+            reasoning_parsers=_string_section(data, "reasoning_parsers"),
+            judge_server=_dataclass_section(data, "judge_server", JudgeServerConfig),
+            environment=_string_section(data, "environment"),
             path=Path(path),
             root=project,
         )
 
     def resolve_model(self, name: str) -> str:
-        """Alias table lookup; Hugging Face ids and local paths pass through."""
         stripped = name.strip()
         if not stripped:
             raise ConfigError("model must be a non-empty alias, Hugging Face id, or local path.")
         return self.models.get(stripped, stripped)
 
     def model_label(self, name: str) -> str:
-        """Short run-id label: the alias when one exists, else a slug of the id's last segment."""
         stripped = name.strip()
         if stripped in self.models:
             return stripped
@@ -151,23 +135,29 @@ class RuntimeConfig:
         return judge_llm_api_key() or self.judge_server.api_key
 
     def apply_environment(self) -> None:
-        """Export cache locations and the environment block before heavy imports."""
-        for key, value in self.environment.items():
-            os.environ[key] = value
+        for name, value in self.environment.items():
+            os.environ[name] = value
         self.layout.apply_environment()
 
 
+def _optional_section(data: Mapping[str, Any], name: str) -> dict[str, Any]:
+    return section_of(data, name, WHERE, required=False)
+
+
+def _dataclass_section(data: Mapping[str, Any], name: str, schema: type) -> Any:
+    return parse_dataclass_section(_optional_section(data, name), schema, f"{WHERE}.{name}")
+
+
+def _string_section(data: Mapping[str, Any], name: str) -> dict[str, str]:
+    return string_map(_optional_section(data, name), f"{WHERE}.{name}")
+
+
 def _storage_config(section: Mapping[str, Any], project: Path) -> StorageConfig:
-    where = "runtime.storage"
-    reject_unknown_keys(
-        section,
-        ("runtime_root", "cache_root", "results_root", "tmp_dir", "mem0_dir", "local_store_dir"),
-        where,
-    )
+    reject_unknown_keys(section, STORAGE_KEYS, STORAGE_WHERE)
 
     def storage_path(key: str) -> Path | None:
-        value = optional(section, key, str, None, where)
-        return expand_path(value, root=project) if value else None
+        authored_path = optional(section, key, str, None, STORAGE_WHERE)
+        return expand_path(authored_path, root=project) if authored_path else None
 
     return StorageConfig(
         runtime_root=storage_path("runtime_root"),
@@ -190,12 +180,10 @@ def load_runtime_config(path: str | Path | None = None) -> RuntimeConfig:
 
 
 def stamp_now() -> str:
-    """UTC timestamp used to make run ids and launch folders unique."""
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
 def slug(value: str) -> str:
-    """Lowercase the value and replace every run of other characters with a dash."""
     normalized = re.sub(r"[^a-zA-Z0-9._-]+", "-", value).strip("-._").lower()
     return normalized or "model"
 

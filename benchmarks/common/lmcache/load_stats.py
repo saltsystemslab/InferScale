@@ -8,7 +8,6 @@ class BlendLoadStats:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._matched_tokens: dict[str, int] = {}
-        self._load_calls = 0
         self._load_time_ms = 0.0
 
     def record_match(self, request_id: str, matched_tokens: int) -> None:
@@ -18,23 +17,18 @@ class BlendLoadStats:
 
     def record_load_time(self, elapsed_ms: float) -> None:
         with self._lock:
-            self._load_calls += 1
             self._load_time_ms += float(elapsed_ms)
 
     def reset(self) -> None:
         with self._lock:
             self._matched_tokens.clear()
-            self._load_calls = 0
             self._load_time_ms = 0.0
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             matched = dict(self._matched_tokens)
             return {
-                "requests_seen": len(matched),
-                "requests_matched": sum(1 for count in matched.values() if count > 0),
                 "tokens_matched": sum(matched.values()),
-                "load_calls": self._load_calls,
                 "load_time_ms": self._load_time_ms,
                 "matched_tokens": matched,
             }

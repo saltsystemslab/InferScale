@@ -7,7 +7,6 @@ from benchmarks.common.lmcache.segments import (
     blend_memory_layout,
     contains_separator,
     prompt_token_count,
-    separator_token_ids,
     warm_up_prompts,
 )
 from inferscale.v1.kv.prompt import build_scaffold_tokens
@@ -37,33 +36,9 @@ def _split(token_ids: list[int], separator: list[int]) -> list[list[int]]:
     return segments
 
 
-def test_separator_mirrors_lmcache_derivation() -> None:
-    tokenizer = FakeTokenizer()
-
-    assert separator_token_ids(tokenizer, SEPARATOR) == tokenizer.encode(SEPARATOR)[1:]
-
-
-def test_separator_of_a_tokenizer_without_bos_loses_its_first_token() -> None:
-    class NoBosTokenizer:
-        def encode(self, text: str) -> list[int]:
-            return [ord(char) for char in text]
-
-    # LMCache always drops the first token, so the prompts must do the same.
-    assert separator_token_ids(NoBosTokenizer(), "##") == [ord("#")]
-
-
-def test_separator_that_encodes_to_one_token_is_rejected() -> None:
-    class OneTokenTokenizer:
-        def encode(self, text: str) -> list[int]:
-            return [7]
-
-    with pytest.raises(RuntimeError, match="encodes to no tokens"):
-        separator_token_ids(OneTokenTokenizer(), "#")
-
-
 def test_layout_is_header_separated_chunks_and_footer() -> None:
     scaffold = _scaffold()
-    separator = separator_token_ids(FakeTokenizer(), SEPARATOR)
+    separator = FakeTokenizer().encode(SEPARATOR, add_special_tokens=False)
     chunks = [[101, 102, 103], [201, 202]]
 
     layout = blend_memory_layout(scaffold, chunks, separator)
@@ -80,7 +55,6 @@ def test_layout_is_header_separated_chunks_and_footer() -> None:
         *separator,
         *scaffold.footer_token_ids,
     ]
-    assert layout.separator_token_ids == separator
     assert layout.segment_count == 3
     assert layout.expected_matched_tokens == len(scaffold.header_token_ids) + 2 * len(separator) + 5
     assert layout.scaffold_tokens == len(layout.token_ids) - 5
@@ -88,7 +62,7 @@ def test_layout_is_header_separated_chunks_and_footer() -> None:
 
 def test_segments_between_separators_are_exactly_the_warm_up_prompts() -> None:
     scaffold = _scaffold()
-    separator = separator_token_ids(FakeTokenizer(), SEPARATOR)
+    separator = FakeTokenizer().encode(SEPARATOR, add_special_tokens=False)
     chunks = [[101, 102, 103], [201, 202]]
 
     layout = blend_memory_layout(scaffold, chunks, separator)

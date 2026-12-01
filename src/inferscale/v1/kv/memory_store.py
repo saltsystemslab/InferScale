@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -8,8 +7,6 @@ from typing import Any
 
 from ..units import bytes_to_mb
 from .chunk_lookup import ChunkLookup
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -54,9 +51,6 @@ class GPUMemoryStore:
             self._bytes_by_user[user_id] = byte_count
             self._total_tokens += num_tokens
             self._total_bytes += byte_count
-        logger.debug(
-            "Stored memory for user %s: %d tokens, %d layers", user_id, num_tokens, len(device_kv)
-        )
 
     def get_user_memory(self, user_id: str) -> UserMemory | None:
         with self._lock:
@@ -67,10 +61,7 @@ class GPUMemoryStore:
 
     def remove_user_memory(self, user_id: str) -> bool:
         with self._lock:
-            removed = self._remove_locked(user_id)
-        if removed:
-            logger.debug("Removed memory for user %s", user_id)
-        return removed
+            return self._remove_locked(user_id)
 
     def get_all_user_ids(self) -> list[str]:
         with self._lock:

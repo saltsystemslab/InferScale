@@ -71,13 +71,6 @@ class CpuPinnedMemoryStore:
                 token_ids=list(token_ids) if token_ids is not None else None,
                 nbytes=nbytes,
             )
-        logger.debug(
-            "Stored pinned-host memory for user %s: %d tokens, %d layers, %.1f MB",
-            user_id,
-            num_tokens,
-            len(pinned),
-            bytes_to_mb(nbytes),
-        )
 
     def remove_user_memory(self, user_id: str) -> bool:
         with self._lock:
@@ -89,9 +82,7 @@ class CpuPinnedMemoryStore:
             removed = self._host.pop(user_id, None) is not None
             if removed:
                 self._close_lookup_locked()
-        if removed:
-            logger.debug("Removed pinned-host memory for user %s", user_id)
-        return removed
+            return removed
 
     def get_all_user_ids(self) -> list[str]:
         with self._lock:

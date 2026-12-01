@@ -6,7 +6,6 @@ import pytest
 
 vllm = pytest.importorskip("vllm")
 
-# The connector imports vllm at module level, so it can only be imported after the skip check.
 from inferscale.v1.kv import connector, connector_inject  # noqa: E402
 from inferscale.v1.kv.connector import (  # noqa: E402
     MemoryKVConnector,
@@ -19,8 +18,6 @@ torch = pytest.importorskip("torch")
 
 
 class _FakeStore:
-    # The connector calls the staging protocol unconditionally; mirror the
-    # GPUMemoryStore no-op defaults.
     num_staging_slots = 0
 
     def __init__(self, memories: dict[str, object]) -> None:
@@ -41,8 +38,7 @@ def _connector(memories: dict[str, object], loads: list) -> MemoryKVConnector:
     connector._memory_store = _FakeStore(memories)
     connector._log_memory_hits = False
     metadata = MemoryConnectorMetadata()
-    for load in loads:
-        metadata.loads.append(load)
+    metadata.loads.extend(loads)
     if hasattr(connector, "bind_connector_metadata"):
         connector.bind_connector_metadata(metadata)
     else:
@@ -174,8 +170,6 @@ def test_staging_store_gets_prefetch_and_release(monkeypatch: pytest.MonkeyPatch
     reset_load_stats()
     connector.start_load_kv(_forward_context(attn_metadata=object(), layers=layers))
 
-    # Exactly-once release: in-loop after injection; the finally sweep only
-    # covers loads that never reached their in-loop release.
     assert store.calls == [
         ("prefetch", "user-0"),
         ("release", "user-0"),
@@ -187,8 +181,6 @@ def test_empty_loads_touch_nothing() -> None:
     store = _FakeStagingStore({})
     connector._memory_store = store
 
-    # Decode-only steps must be zero-cost: no store calls, and no
-    # attn-metadata requirement either.
     connector.start_load_kv(_forward_context(attn_metadata=None))
 
     assert store.calls == []
@@ -209,8 +201,6 @@ def test_prefetch_window_slides_with_staging_slots(monkeypatch: pytest.MonkeyPat
 
     prefetches = [user for kind, user in store.calls if kind == "prefetch"]
     assert prefetches == users
-    # Never more than num_staging_slots staged at once: prefetch of user k+2
-    # must come after the release of user k.
     for index, user in enumerate(users[2:], start=2):
         release_pos = store.calls.index(("release", users[index - 2]))
         prefetch_pos = store.calls.index(("prefetch", user))

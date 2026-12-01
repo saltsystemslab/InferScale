@@ -3,8 +3,6 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from loguru import logger
-
 from benchmarks.common.answer_timing import generation_latency_metrics
 from benchmarks.common.clients import ChatResult
 from inferscale.v1.kv.prompt import build_prompt_tokens
@@ -38,7 +36,6 @@ class PromptInjectionAnswerClient:
 
     def prepare_sample(self, sample: ConversationSample) -> None:
         self._active_sample_key = id(sample)
-        logger.info("Prepared prompt-injection sample_id={}", sample.sample_id)
 
     def answer_with_retrieved_memory(
         self,

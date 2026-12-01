@@ -74,7 +74,6 @@ class LMCacheBlendAnswerClient:
 
     def prepare_sample(self, sample: ConversationSample) -> None:
         self._active_sample_key = id(sample)
-        logger.info("Prepared lmcache-blend sample_id={}", sample.sample_id)
 
     def warm_sample_memory(
         self, sample: ConversationSample, facts: list[SearchHit]

@@ -42,9 +42,6 @@ def test_prediction_uses_fact_catalog_then_live_retriever_and_closes(
                 jasper_effective_beam_width=64,
             )
 
-        def log_cache_stats(self) -> None:
-            events.append(("log_cache", sample.sample_id))
-
         def close(self) -> None:
             events.append(("retriever_close", None))
 
@@ -133,7 +130,7 @@ def test_prediction_uses_fact_catalog_then_live_retriever_and_closes(
     assert event_names.index("start_llm") < event_names.index("build_retriever")
     assert event_names.index("build_retriever") < event_names.index("search")
     assert event_names.index("search") < event_names.index("answer")
-    assert event_names[-3:] == ["log_cache", "retriever_close", "close_sample"]
+    assert event_names[-2:] == ["retriever_close", "close_sample"]
     assert result.records[0]["predicted_answer"] == "tea"
     assert result.records[0]["retrieved_memories"][0]["id"] == fact.id
     assert result.records[0]["retrieved_memories"][0]["source_turn_id"] == fact.source_turn_id

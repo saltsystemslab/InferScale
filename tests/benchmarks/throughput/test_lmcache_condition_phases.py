@@ -9,7 +9,6 @@ from library_fakes import FakeTokenizer
 from throughput_config import make_throughput_config
 
 from benchmarks.common.lmcache.runtime import WarmupStats
-from benchmarks.common.lmcache.segments import separator_token_ids
 from benchmarks.common.vector_types import SearchHit
 from benchmarks.memory.prompting import extract_memory_scaffold_token_ids
 from benchmarks.memory.throughput import lmcache_condition, stores
@@ -52,7 +51,7 @@ class BlendRun:
         self.events: list[Any] = []
         self.measured_batches: list[list[dict[str, list[int]]]] = []
         self.tokenizer = tokenizer_with_vocabulary()
-        self.separator = separator_token_ids(self.tokenizer, " # # ")
+        self.separator = self.tokenizer.encode(" # # ", add_special_tokens=False)
         self.config = make_throughput_config(
             tmp_path,
             **{
@@ -145,7 +144,7 @@ def test_batch_whose_requests_were_partly_recomputed_is_rejected(
 ) -> None:
     blend_run = BlendRun(monkeypatch, tmp_path, matched_tokens_per_request=3)
 
-    with pytest.raises(RuntimeError, match="for 0 of 1 requests .worst request matched 3 of"):
+    with pytest.raises(RuntimeError, match=r"request \S+ matched 3 of \d+ expected tokens"):
         blend_run.run()
 
     assert blend_run.events[-3:] == ["close", "shutdown", "release_llm"]
@@ -178,7 +177,7 @@ def test_warm_up_prompts_are_the_header_and_each_distinct_fact_of_every_catalog(
     monkeypatch.setattr(lmcache_condition, "fact_catalog_hits", list)
     tokenizer = tokenizer_with_vocabulary()
     scaffold = extract_memory_scaffold_token_ids(tokenizer, block_size=16)
-    separator = separator_token_ids(tokenizer, " # # ")
+    separator = tokenizer.encode(" # # ", add_special_tokens=False)
     other_catalog = [fact("m3", "Cara runs.", 1), CATALOG[0]]
 
     prompts = catalog_warm_up_prompts(tokenizer, scaffold, [CATALOG, other_catalog], separator)

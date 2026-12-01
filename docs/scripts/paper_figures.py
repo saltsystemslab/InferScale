@@ -15,7 +15,6 @@ import pymupdf
 ARXIV_SOURCE = "https://arxiv.org/e-print/2607.27090v2"
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "src" / "assets" / "paper"
 
-# Figure PDF in the source archive -> SVG written for the site.
 FIGURES = {
     "inferscale_pipeline_overview.pdf": "overview.svg",
     "saltmem_arch.pdf": "architecture.svg",
@@ -24,11 +23,8 @@ FIGURES = {
 
 TAG = "NOVEL"
 
-# Fill of the dark orange bar along the left edge of each contribution box (#e0a53a).
-BAR = (224, 165, 58)
+BAR_COLOR = (224, 165, 58)
 
-# Color swaps per SVG written for the site. The overview's query box drops its
-# gold highlight and is drawn like the diagram's plain white boxes.
 RECOLOR = {
     "overview.svg": {
         'fill="#fbf4e3"': 'fill="#ffffff"',
@@ -82,11 +78,9 @@ def remove_tags(page: pymupdf.Page) -> None:
         return
     filled = [drawing["rect"] for drawing in page.get_drawings() if drawing["fill"]]
     for word in words:
-        # The pill is the smallest filled shape around the word.
         around = [rect for rect in filled if rect.contains(word)]
         pill = min(around, key=lambda rect: rect.get_area())
         page.add_redact_annot(pill + (-0.5, -0.5, 0.5, 0.5), fill=False)
-    # Only shapes that lie entirely inside a pill are removed, so the box borders stay.
     page.apply_redactions(
         images=pymupdf.PDF_REDACT_IMAGE_NONE,
         graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
@@ -101,7 +95,6 @@ def remove_bars(page: pymupdf.Page) -> None:
         return
     for bar in bars:
         page.add_redact_annot(bar + (-0.5, -0.5, 0.5, 0.5), fill=False)
-    # Each bar is the only shape inside its rect, and text is never removed.
     page.apply_redactions(
         images=pymupdf.PDF_REDACT_IMAGE_NONE,
         graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
@@ -115,7 +108,7 @@ def find_bars(page: pymupdf.Page) -> list[pymupdf.Rect]:
     return [
         drawing["rect"]
         for drawing in page.get_drawings()
-        if drawing["fill"] and tuple(round(c * 255) for c in drawing["fill"]) == BAR
+        if drawing["fill"] and tuple(round(c * 255) for c in drawing["fill"]) == BAR_COLOR
     ]
 
 

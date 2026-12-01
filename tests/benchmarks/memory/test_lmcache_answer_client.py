@@ -11,7 +11,7 @@ from benchmarks.common.clients import ChatResult
 from benchmarks.common.config import ConfigError
 from benchmarks.common.lmcache import runtime
 from benchmarks.common.lmcache.runtime import WarmupStats
-from benchmarks.common.lmcache.segments import blend_memory_layout, separator_token_ids
+from benchmarks.common.lmcache.segments import blend_memory_layout
 from benchmarks.memory import answer_lmcache, prediction
 from benchmarks.memory.answer_lmcache import LMCacheBlendAnswerClient
 from benchmarks.memory.data import ConversationSample, QuestionAnswer, Turn
@@ -38,9 +38,6 @@ def _lmcache_config(**values: Any):
     return make_memory_config(
         answer_backend="lmcache-blend", vector_backend="qdrant", skip_judge=True, **values
     )
-
-
-# --- configuration -----------------------------------------------------------
 
 
 def test_llama_config_accepts_the_arm_and_records_its_section() -> None:
@@ -106,9 +103,6 @@ def test_sweep_cell_names_the_arm_and_precompute_ignores_it() -> None:
     assert kv_context_windows(config.sweeps.values(), 0) == (0, 5, 20, 50)
 
 
-# --- client dispatch ---------------------------------------------------------
-
-
 def test_build_clients_dispatches_the_arm_and_rejects_unknown_backends(monkeypatch: Any) -> None:
     monkeypatch.setattr(answer_lmcache, "VLLMEngine", lambda *_args, **_kwargs: FakeEngine())
     config = _lmcache_config()
@@ -124,14 +118,11 @@ def test_build_clients_dispatches_the_arm_and_rejects_unknown_backends(monkeypat
         build_clients(config)
 
 
-# --- the client against fakes ------------------------------------------------
-
-
 class _Runtime:
     def __init__(self, monkeypatch: Any, *, matched_tokens: int | None = None) -> None:
         self.events: list[tuple[str, Any]] = []
         self.matched_tokens = matched_tokens
-        self.separator = separator_token_ids(FakeTokenizer(), SEPARATOR)
+        self.separator = FakeTokenizer().encode(SEPARATOR, add_special_tokens=False)
         monkeypatch.setattr(answer_lmcache, "VLLMEngine", lambda *_a, **_k: FakeEngine())
         monkeypatch.setattr(answer_lmcache, "register_model", self._record("register_model"))
         monkeypatch.setattr(answer_lmcache, "lmcache_separator", self._separator)
@@ -270,7 +261,9 @@ def test_answer_lays_facts_between_separators_and_reports_lmcache_metrics(
     )
     facts = select_memory_facts(tokenizer, hits)
     layout = blend_memory_layout(
-        query.scaffold, facts.ordered_token_ids(), separator_token_ids(tokenizer, SEPARATOR)
+        query.scaffold,
+        facts.ordered_token_ids(),
+        tokenizer.encode(SEPARATOR, add_special_tokens=False),
     )
     fakes = _Runtime(monkeypatch, matched_tokens=layout.expected_matched_tokens)
     client = _started_client(fakes)
@@ -289,7 +282,7 @@ def test_answer_lays_facts_between_separators_and_reports_lmcache_metrics(
     assert metrics["kv_selected_fact_ids"] == ["fact-2", "fact-1"]
     assert metrics["kv_prefix_caching"] == 0
     assert metrics["kv_context_window"] == 0
-    assert metrics["lmcache_separator_tokens"] == len(layout.separator_token_ids)
+    assert metrics["lmcache_separator_tokens"] == len(fakes.separator)
     assert metrics["lmcache_segment_count"] == 3
     assert metrics["lmcache_expected_matched_tokens"] == layout.expected_matched_tokens
     assert metrics["lmcache_matched_tokens"] == layout.expected_matched_tokens
@@ -366,9 +359,6 @@ def _tiny_kv_section() -> dict[str, Any]:
     return {**_library_section()["kv"], "max_position": 48}
 
 
-# --- the run stage's warm-up hook ---------------------------------------------
-
-
 def test_setup_row_records_the_warm_up_before_the_prepare_time() -> None:
     columns = list(SAMPLE_SETUP_COLUMNS)
     warm_columns = [column for column in columns if column.startswith("lmcache_")]
@@ -403,9 +393,6 @@ def test_prediction_warms_a_warmup_client_after_preparing_the_sample(
             from benchmarks.common.vector_types import RetrievalMetrics
 
             return [fact.to_search_hit(1)], RetrievalMetrics(1.0, 2.0, 3.0)
-
-        def log_cache_stats(self) -> None:
-            pass
 
         def close(self) -> None:
             pass

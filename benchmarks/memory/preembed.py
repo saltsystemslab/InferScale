@@ -153,7 +153,6 @@ def _preembed_sample(
     try:
         question_count = preembed_questions(built.memory, sample)
         entity_embedding_count = preembed_question_entities(built.memory, sample)
-        built.log_cache_stats(sample.sample_id)
         cache_hits, cache_misses = _cache_counts(built.embedding_cache_stats())
         inference_hits, inference_misses = _cache_counts(built.llm_cache_stats())
         logger.info(

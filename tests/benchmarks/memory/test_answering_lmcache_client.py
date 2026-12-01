@@ -8,7 +8,7 @@ from library_fakes import FakeTokenizer
 from memory_config import make_memory_config, memory_config_data
 
 from benchmarks.common.lmcache.runtime import WarmupStats
-from benchmarks.common.lmcache.segments import contains_separator, separator_token_ids
+from benchmarks.common.lmcache.segments import contains_separator
 from benchmarks.memory import answer_lmcache
 from benchmarks.memory.answer_lmcache import LMCacheBlendAnswerClient
 from benchmarks.memory.data import ConversationSample, QuestionAnswer
@@ -113,7 +113,7 @@ class Runtime:
         self.registered_models.append(llm)
 
     def _separator(self) -> list[int]:
-        return separator_token_ids(FakeTokenizer(), SEPARATOR)
+        return FakeTokenizer().encode(SEPARATOR, add_special_tokens=False)
 
     def _warm(self, llm: Any, prompts: Any, *, batch_size: int) -> WarmupStats:
         self.warmed_batches.append(([list(prompt) for prompt in prompts], batch_size))
@@ -225,7 +225,7 @@ def test_memory_budget_counts_the_separators_between_the_facts(lmcache: Runtime)
     scaffold = extract_memory_scaffold_token_ids(tokenizer, block_size=16)
     scaffold_tokens = len(scaffold.header_token_ids) + len(scaffold.footer_token_ids)
     fact_tokens = len(select_memory_facts(tokenizer, _hits(1)).ordered_token_ids()[0])
-    separator_tokens = len(separator_token_ids(tokenizer, SEPARATOR))
+    separator_tokens = len(tokenizer.encode(SEPARATOR, add_special_tokens=False))
     with_both_separators = scaffold_tokens + fact_tokens + 2 * separator_tokens
 
     fitting = _serving_client(
@@ -306,7 +306,7 @@ def test_warm_up_batches_256_prompts_because_each_prompt_is_a_single_segment(
     metrics = client.warm_sample_memory(sample, _hits())
 
     tokenizer = FakeTokenizer()
-    separator = separator_token_ids(tokenizer, SEPARATOR)
+    separator = tokenizer.encode(SEPARATOR, add_special_tokens=False)
     header = extract_memory_scaffold_token_ids(tokenizer, block_size=16).header_token_ids
     facts = select_memory_facts(tokenizer, _hits()).ordered_token_ids()
     [(prompts, batch_size)] = lmcache.warmed_batches

@@ -112,7 +112,6 @@ class KVAnswerClient:
         if self._samples.active_key not in (None, id(sample)):
             self.close_sample()
         self._samples.activate(id(sample), sample.sample_id)
-        logger.info("Prepared KV sample_id={}", sample.sample_id)
 
     def answer_with_retrieved_memory(
         self,

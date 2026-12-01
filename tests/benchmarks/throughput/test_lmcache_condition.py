@@ -9,7 +9,7 @@ from throughput_config import make_throughput_config
 
 from benchmarks.common.config import ConfigError
 from benchmarks.common.lmcache.runtime import WarmupStats
-from benchmarks.common.lmcache.segments import contains_separator, separator_token_ids
+from benchmarks.common.lmcache.segments import contains_separator
 from benchmarks.common.vector_types import SearchHit
 from benchmarks.memory.prompting import (
     build_memory_prompt_token_ids,
@@ -18,7 +18,6 @@ from benchmarks.memory.prompting import (
 from benchmarks.memory.throughput import engine, lmcache_condition, stores
 from benchmarks.memory.throughput.engine import StartedEngine
 from benchmarks.memory.throughput.lmcache_condition import (
-    count_covered_requests,
     require_fact_cache_resident,
     require_full_coverage,
     run_lmcache_blend,
@@ -119,10 +118,7 @@ class _Harness:
             self.events.append(("snapshot_load_stats",))
             count = len(self.measured[-1])
             return {
-                "requests_seen": count,
-                "requests_matched": count,
                 "tokens_matched": 100 * count,
-                "load_calls": count,
                 "load_time_ms": 4.0 * count,
                 "matched_tokens": {str(index): 10**6 for index in range(count)},
             }
@@ -137,7 +133,7 @@ class _Harness:
             "release_llm": lambda llm: self.events.append(("release_llm",)),
             "register_model": lambda llm: self.events.append(("register_model", llm)),
             "lmcache_separator": lambda: self.events.append(("separator",))
-            or separator_token_ids(FakeTokenizer(), SEPARATOR_STR),
+            or FakeTokenizer().encode(SEPARATOR_STR, add_special_tokens=False),
             "kv_bytes_per_token": lambda: BYTES_PER_TOKEN,
             "clear_cache": lambda: self.events.append(("clear_cache",)) or 0,
             "cpu_cache_usage_bytes": lambda: self.events.append(("cpu_cache_usage_bytes",))
@@ -211,7 +207,7 @@ def test_blend_prompt_is_the_mem0_prompt_plus_separators(
     harness = _Harness(monkeypatch, tmp_path)
     run_lmcache_blend(harness.config, harness.config.user_counts)
     tokenizer = harness.llm.tokenizer
-    separator = separator_token_ids(tokenizer, SEPARATOR_STR)
+    separator = tokenizer.encode(SEPARATOR_STR, add_special_tokens=False)
     scaffold = extract_memory_scaffold_token_ids(tokenizer, block_size=harness.config.kv_block_size)
     request = LocomoRequest(user_index=0, sample_id="sample-0", question_id="q0", query="query 0")
     mem0_memory = build_memory_prompt_token_ids(
@@ -254,18 +250,13 @@ def test_run_lmcache_blend_requires_the_lmcache_settings_before_starting(
         run_lmcache_blend(config, (2,))
 
 
-def test_count_covered_requests_orders_by_the_number_before_vllms_random_id_suffix() -> None:
-    assert count_covered_requests({"10-0a1b2c3d": 100, "9-ffffffff": 50}, [50, 100]) == 2
-    assert count_covered_requests({"9-ffffffff": 49, "10-0a1b2c3d": 100}, [50, 100]) == 1
-    assert count_covered_requests({"10": 100, "9": 50}, [50, 100]) == 2
+def test_coverage_check_orders_by_the_number_before_vllms_random_id_suffix() -> None:
+    assert require_full_coverage({"10-0a1b2c3d": 100, "9-ffffffff": 50}, [50, 100]) == 2
+    with pytest.raises(RuntimeError, match="request 9-ffffffff matched 49 of 50"):
+        require_full_coverage({"9-ffffffff": 49, "10-0a1b2c3d": 100}, [50, 100])
+    assert require_full_coverage({"10": 100, "9": 50}, [50, 100]) == 2
     with pytest.raises(RuntimeError, match="recorded 1 requests for a batch of 2"):
-        count_covered_requests({"9-ffffffff": 49}, [50, 100])
-
-
-def test_incomplete_coverage_names_the_worst_request() -> None:
-    with pytest.raises(RuntimeError, match=r"1 of 2 requests \(worst request matched 49 of 50"):
-        require_full_coverage(1, 2, {"0": 49, "1": 100}, [50, 100])
-    require_full_coverage(2, 2, {"0": 50, "1": 100}, [50, 100])
+        require_full_coverage({"9-ffffffff": 49}, [50, 100])
 
 
 def test_fact_cache_residency_check() -> None:

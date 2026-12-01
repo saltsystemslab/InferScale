@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -33,7 +32,6 @@ PREDICTIONS_FILE = "predictions.jsonl"
 
 @dataclass(slots=True)
 class PreparedSample:
-    index: int
     sample: ConversationSample
     questions: list[QuestionAnswer]
     fact_catalog: list[SearchHit]
@@ -49,48 +47,29 @@ class PredictionResult:
 def run_prediction_mode(config: MemoryRunConfig, clients: RuntimeClients) -> PredictionResult:
     logger.info("Loading LoCoMo dataset from {}", config.dataset_path)
     samples = load_locomo(config.dataset_path, max_samples=config.max_samples)
-    planned_questions = planned_question_count(samples, config.max_questions)
-    logger.info(
-        "Loaded {} samples for answer_backend={}; planned_questions={} max_samples={} "
-        "max_questions={} context_window={}",
-        len(samples),
-        config.answer_backend,
-        planned_questions,
-        config.max_samples,
-        config.max_questions,
-        config.context_window,
-    )
     memory_builder = SampleMemoryBuilder(config)
     prepared_samples = _prepare_samples(config, clients, memory_builder, samples)
+    planned_questions = sum(len(prepared.questions) for prepared in prepared_samples)
     logger.info(
         "Prepared {} samples and {} questions before vLLM startup",
         len(prepared_samples),
-        sum(len(prepared.questions) for prepared in prepared_samples),
+        planned_questions,
     )
     predictions_path = config.run_dir / PREDICTIONS_FILE
-    if not prepared_samples:
-        _write_empty_predictions_file(predictions_path)
-        logger.info("Wrote 0 prediction records to {}", predictions_path)
-        return PredictionResult(records=[], sample_setup_metrics=[])
-
-    clients.answer_client.start_llm()
+    if prepared_samples:
+        clients.answer_client.start_llm()
     progress = _Progress(planned_questions, config.log_every)
     records: list[dict[str, Any]] = []
     setup_rows: list[dict[str, Any]] = []
     with JsonlWriter(predictions_path) as writer:
         for prepared in prepared_samples:
             setup_row, sample_records = _answer_prepared_sample(
-                config, clients, memory_builder, prepared, len(samples), writer, progress
+                config, clients, memory_builder, prepared, writer, progress
             )
             setup_rows.append(setup_row)
             records.extend(sample_records)
     logger.info("Wrote {} prediction records to {}", len(records), predictions_path)
     return PredictionResult(records=records, sample_setup_metrics=setup_rows)
-
-
-def planned_question_count(samples: list[ConversationSample], max_questions: int | None) -> int:
-    total = sum(len(scored_questions(sample.qa)) for sample in samples)
-    return total if max_questions is None else min(total, max_questions)
 
 
 def scored_questions(questions: list[QuestionAnswer]) -> list[QuestionAnswer]:
@@ -101,11 +80,6 @@ def should_log_progress(index: int, total: int, interval: int) -> bool:
     if interval <= 0 or total <= 0:
         return False
     return index == 1 or index == total or index % interval == 0
-
-
-def _write_empty_predictions_file(predictions_path: Path) -> None:
-    with JsonlWriter(predictions_path):
-        pass
 
 
 def _prepare_samples(
@@ -140,7 +114,6 @@ def _prepare_samples(
             record_kv_precompute(setup_row, kv_metrics)
         prepared_samples.append(
             PreparedSample(
-                index=sample_number,
                 sample=sample,
                 questions=questions,
                 fact_catalog=fact_catalog,
@@ -155,7 +128,6 @@ def _answer_prepared_sample(
     clients: RuntimeClients,
     memory_builder: SampleMemoryBuilder,
     prepared: PreparedSample,
-    sample_count: int,
     writer: JsonlWriter,
     progress: _Progress,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -172,7 +144,6 @@ def _answer_prepared_sample(
         setup_row["answer_prepare_sample_time_ms"] = (time.perf_counter() - prepare_started) * 1000
         setup_row["sample_setup_time_ms"] = setup_total_ms(setup_row)
         for qa in prepared.questions:
-            progress.log_start(sample, qa)
             query_started_at = time.perf_counter()
             hits, retrieval_metrics = retriever.search(qa.question, top_k=config.top_k)
             record = answer_question(
@@ -188,11 +159,7 @@ def _answer_prepared_sample(
             writer.write(record)
             records.append(record)
             progress.log_finish(sample, qa, record)
-        logger.info(
-            "Sample {}/{} sample_id={} finished", prepared.index, sample_count, sample.sample_id
-        )
     finally:
-        retriever.log_cache_stats()
         retriever.close()
         clients.answer_client.close_sample()
     return setup_row, records
@@ -203,18 +170,6 @@ class _Progress:
         self.planned_questions = planned_questions
         self.log_interval = log_interval
         self.completed_questions = 0
-
-    def log_start(self, sample: ConversationSample, qa: QuestionAnswer) -> None:
-        question_number = self.completed_questions + 1
-        if should_log_progress(question_number, self.planned_questions, self.log_interval):
-            logger.info(
-                "Question {}/{} starting sample_id={} question_id={} category={}",
-                question_number,
-                self.planned_questions,
-                sample.sample_id,
-                qa.question_id,
-                qa.category,
-            )
 
     def log_finish(
         self, sample: ConversationSample, qa: QuestionAnswer, record: dict[str, Any]

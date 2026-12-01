@@ -11,7 +11,7 @@ from benchmarks.common.config import ConfigError, RuntimeConfig
 from benchmarks.common.lmcache import runtime
 from benchmarks.common.lmcache.config import LMCacheConfig, lmcache_kv_transfer_config
 from benchmarks.common.lmcache.runtime import WarmupStats
-from benchmarks.common.lmcache.segments import blend_memory_layout, separator_token_ids
+from benchmarks.common.lmcache.segments import blend_memory_layout
 from benchmarks.rag import answer_lmcache, answer_run, engine_client
 from benchmarks.rag.answer_lmcache import RagLMCacheBlendAnswerClient
 from benchmarks.rag.config import RagBenchConfig
@@ -128,7 +128,7 @@ def _client(monkeypatch, *, bytes_per_token: int = 2, **config_overrides):
     monkeypatch.setattr(
         answer_lmcache,
         "lmcache_separator",
-        lambda: separator_token_ids(FakeTokenizer(), SEPARATOR),
+        lambda: FakeTokenizer().encode(SEPARATOR, add_special_tokens=False),
     )
     monkeypatch.setattr(answer_lmcache, "kv_bytes_per_token", lambda: bytes_per_token)
     monkeypatch.setattr(runtime, "cpu_cache_usage_bytes", lambda: 4096)
@@ -201,7 +201,7 @@ def test_answer_sends_the_blend_layout_and_reports_lmcache_metrics(monkeypatch) 
     scaffold = extract_rag_scaffold_token_ids(
         tokenizer, system_prompt=PROFILE.system_prompt, block_size=16
     )
-    separator = separator_token_ids(tokenizer, SEPARATOR)
+    separator = tokenizer.encode(SEPARATOR, add_special_tokens=False)
     ordered = reverse_ranked_ids(_hits())
     layout = blend_memory_layout(
         scaffold, [next(c.token_ids for c in CHUNKS if c.chunk_id == i) for i in ordered], separator

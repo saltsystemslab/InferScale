@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from ..types import KVChunk
@@ -32,20 +33,15 @@ def register_chunks(store: Any, chunks: Mapping[str, KVChunk]) -> dict[str, KVCh
             )
     meta: dict[str, KVChunk] = {}
     for chunk_id, chunk in chunks.items():
-        chunk_meta = _metadata_only(chunk)
-        _move_tensors_to_store(store, chunk_id, chunk)
-        meta[chunk_id] = chunk_meta
+        meta[chunk_id] = replace(chunk, token_ids=list(chunk.token_ids), kv_by_layer={})
+        store.add_user_memory(
+            user_id=chunk_id,
+            kv_by_layer=chunk.kv_by_layer,
+            num_tokens=len(chunk.token_ids),
+            token_ids=chunk.token_ids,
+        )
+        chunk.kv_by_layer = {}
     return meta
-
-
-def _move_tensors_to_store(store: Any, chunk_id: str, chunk: KVChunk) -> None:
-    store.add_user_memory(
-        user_id=chunk_id,
-        kv_by_layer=chunk.kv_by_layer,
-        num_tokens=len(chunk.token_ids),
-        token_ids=chunk.token_ids,
-    )
-    chunk.kv_by_layer = {}
 
 
 def fetch_chunks(
@@ -131,27 +127,5 @@ def _chunks_with_metadata(
         chunk_meta = meta.get(chunk_id)
         if chunk_meta is None:
             raise RuntimeError(f"Retrieved chunk id {chunk_id} has no pre-encoded KV chunk.")
-        fetched.append(
-            KVChunk(
-                chunk_id=chunk_id,
-                token_ids=chunk_meta.token_ids,
-                kv_by_layer=memory.kv_by_layer,
-                context_ids=chunk_meta.context_ids,
-                context_prefix_tokens=chunk_meta.context_prefix_tokens,
-                raw_context_prefix_tokens=chunk_meta.raw_context_prefix_tokens,
-                context_prefix_truncated_tokens=chunk_meta.context_prefix_truncated_tokens,
-            )
-        )
+        fetched.append(replace(chunk_meta, chunk_id=chunk_id, kv_by_layer=memory.kv_by_layer))
     return fetched
-
-
-def _metadata_only(chunk: KVChunk) -> KVChunk:
-    return KVChunk(
-        chunk_id=chunk.chunk_id,
-        token_ids=list(chunk.token_ids),
-        kv_by_layer={},
-        context_ids=chunk.context_ids,
-        context_prefix_tokens=chunk.context_prefix_tokens,
-        raw_context_prefix_tokens=chunk.raw_context_prefix_tokens,
-        context_prefix_truncated_tokens=chunk.context_prefix_truncated_tokens,
-    )

@@ -4,8 +4,6 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from loguru import logger
-
 from benchmarks.common.embedding_cache import CachedEmbedder
 from benchmarks.memory.mem0.fact_catalog import MemoryFact
 from benchmarks.memory.mem0.llm_cache import CachedMemoryLLM
@@ -55,28 +53,6 @@ class BuiltMemory:
         if self.llm_cache is not None:
             return self.llm_cache.stats()
         return None
-
-    def log_cache_stats(self, sample_id: str) -> None:
-        embedding_stats = self.embedding_cache_stats()
-        if embedding_stats is not None:
-            logger.info(
-                "Embedding cache sample_id={} mode={} hits={} misses={} dir={}",
-                sample_id,
-                embedding_stats["mode"],
-                embedding_stats["hits"],
-                embedding_stats["misses"],
-                embedding_stats["cache_dir"],
-            )
-        llm_stats = self.llm_cache_stats()
-        if llm_stats is not None:
-            logger.info(
-                "Mem0 inference cache sample_id={} mode={} hits={} misses={} dir={}",
-                sample_id,
-                llm_stats["mode"],
-                llm_stats["hits"],
-                llm_stats["misses"],
-                llm_stats["cache_dir"],
-            )
 
     def close(self) -> None:
         close_memory(self.memory)

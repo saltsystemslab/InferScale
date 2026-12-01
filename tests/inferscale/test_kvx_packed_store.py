@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import gc
-import logging
 import weakref
 from types import SimpleNamespace
 from typing import Any
@@ -72,9 +71,7 @@ def share_one_slab(first: Any, second: Any) -> bool:
     return first.untyped_storage().data_ptr() == second.untyped_storage().data_ptr()
 
 
-def test_packing_turns_every_payload_into_a_view_of_one_slab_per_layer(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def test_packing_turns_every_payload_into_a_view_of_one_slab_per_layer() -> None:
     store, sources = store_with_two_chunks()
     assert store.get_stats() == {
         "num_users": 2,
@@ -85,16 +82,12 @@ def test_packing_turns_every_payload_into_a_view_of_one_slab_per_layer(
         "chunk_map_device": None,
     }
 
-    with caplog.at_level(logging.INFO, logger="inferscale.v1.kv.packed_memory_store"):
-        caplog.clear()
-        store.finalize_packed()
-        store.finalize_packed()
-
-    assert [record.getMessage() for record in caplog.records] == [
-        "Packed 2 GPU memory chunks across 2 layers."
-    ]
+    store.finalize_packed()
+    first_pack = payloads(store)
+    store.finalize_packed()
     packed = payloads(store)
     for layer in LAYERS:
+        assert packed["fact-a"][layer] is first_pack["fact-a"][layer]
         assert torch.equal(packed["fact-a"][layer], sources["fact-a"][layer])
         assert torch.equal(packed["fact-b"][layer], sources["fact-b"][layer])
         assert share_one_slab(packed["fact-a"][layer], packed["fact-b"][layer])

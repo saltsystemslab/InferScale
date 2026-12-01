@@ -87,7 +87,6 @@ class _BlendContext:
 @dataclass(frozen=True, slots=True)
 class FactCacheWarmup:
     time_s: float
-    stored_tokens: int
     cpu_cache_bytes: int
 
 
@@ -217,23 +216,8 @@ def _measure(
     reset_load_stats()
     measured = measure_batch(engine.llm, batch.prompts, engine.sampling_params)
     load_stats = snapshot_load_stats()
-    covered = count_covered_requests(load_stats["matched_tokens"], batch.cached_prefix_tokens)
-    require_full_coverage(
-        covered, len(batch.prompts), load_stats["matched_tokens"], batch.cached_prefix_tokens
-    )
+    covered = require_full_coverage(load_stats["matched_tokens"], batch.cached_prefix_tokens)
     cache_mb = bytes_to_mb(warmup.cpu_cache_bytes)
-    logger.info(
-        "{}: users={} warm_prompts={} cache_mb={:.1f} matched_tokens={} load_ms={:.1f} "
-        "covered={}/{}",
-        CONDITION,
-        batch.num_users,
-        len(context.header_and_fact_prompts),
-        cache_mb,
-        load_stats["tokens_matched"],
-        load_stats["load_time_ms"],
-        covered,
-        len(batch.prompts),
-    )
     return build_result_row(
         config,
         batch.num_users,
@@ -274,7 +258,6 @@ def prime_fact_cache(
     require_fact_cache_resident(usage_bytes, expected_bytes=warmed.token_count * bytes_per_token)
     return FactCacheWarmup(
         time_s=warmed.time_ms / 1000,
-        stored_tokens=warmed.token_count,
         cpu_cache_bytes=usage_bytes,
     )
 
@@ -288,40 +271,21 @@ def require_fact_cache_resident(usage_bytes: int, *, expected_bytes: int) -> Non
         )
 
 
-def count_covered_requests(matched_by_request: Mapping[str, int], expected: Sequence[int]) -> int:
+def require_full_coverage(matched_by_request: Mapping[str, int], expected: Sequence[int]) -> int:
     if len(matched_by_request) != len(expected):
         raise RuntimeError(
             f"LMCache recorded {len(matched_by_request)} requests for a batch of "
             f"{len(expected)} prompts."
         )
-    matched_in_prompt_order = _matched_tokens_in_prompt_order(matched_by_request)
-    return sum(1 for matched, needed in zip(matched_in_prompt_order, expected) if matched >= needed)
-
-
-def require_full_coverage(
-    covered: int, prompt_count: int, matched_by_request: Mapping[str, int], expected: Sequence[int]
-) -> None:
-    if covered >= prompt_count:
-        return
-    matched_in_prompt_order = _matched_tokens_in_prompt_order(matched_by_request)
-    worst_matched, worst_needed = min(
-        (
-            (matched, needed)
-            for matched, needed in zip(matched_in_prompt_order, expected)
-            if matched < needed
-        ),
-        key=lambda shortfall: shortfall[0] - shortfall[1],
-    )
-    raise RuntimeError(
-        f"LMCache served the header and every retrieved fact for {covered} of {prompt_count} "
-        f"requests (worst request matched {worst_matched} of {worst_needed} tokens); the rest were "
-        "partly recomputed, so this batch does not measure CacheBlend."
-    )
-
-
-def _matched_tokens_in_prompt_order(matched_by_request: Mapping[str, int]) -> list[int]:
-    request_ids_in_order = sorted(matched_by_request, key=_request_order)
-    return [matched_by_request[request_id] for request_id in request_ids_in_order]
+    request_ids = sorted(matched_by_request, key=_request_order)
+    for key, needed in zip(request_ids, expected):
+        matched = matched_by_request[key]
+        if matched < needed:
+            raise RuntimeError(
+                f"LMCache request {key} matched {matched} of {needed} expected tokens; "
+                "this batch recomputed cached tokens and cannot measure CacheBlend."
+            )
+    return len(request_ids)
 
 
 def _request_order(request_id: str) -> tuple[int, int | str]:

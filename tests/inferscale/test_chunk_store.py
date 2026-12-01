@@ -89,10 +89,8 @@ def test_fetch_preserves_order_and_rebuilds_chunks() -> None:
     fetched = fetch_chunks(store, meta, ["fact-b", "fact-a"])
 
     assert [chunk.token_ids for chunk in fetched] == [[2, 3], [1, 2]]
-    # KV comes from the store, metadata from the map.
     assert fetched[0].kv_by_layer["layer"].nbytes == 16
     assert fetched[0].context_ids == ("turn-2",)
-    # Releasing the staged views retains the registered corpus.
     release_chunks(store, ["fact-b", "fact-a"])
     assert set(store.get_all_user_ids()) == {"fact-a", "fact-b"}
 

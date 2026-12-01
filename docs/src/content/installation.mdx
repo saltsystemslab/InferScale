@@ -36,7 +36,14 @@ bash scripts/setup_remote.sh
 ```
 
 <RepoFile path="scripts/setup_remote.sh" /> creates the virtual environment and installs InferScale with its GPU and benchmark dependencies.
-It then builds Jasper and its Python bindings from the `jasperpy` submodule, downloads the LoCoMo dataset, and extracts the Mem0 facts.
+It builds Jasper from the `jasperpy` submodule, downloads LoCoMo, and extracts the Llama fact catalog using <RepoFile path="configs/launch/memory-extract.json" />.
+To run the four-model memory or throughput sweep, extract the other three catalogs as well.
+
+```bash
+bash scripts/individual/extract_mistral.sh
+bash scripts/individual/extract_qwen.sh
+bash scripts/individual/extract_qwen3-14b.sh
+```
 
 Load the credentials and runtime paths into your shell, then activate the environment:
 

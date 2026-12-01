@@ -23,6 +23,12 @@ Answer the LoCoMo questions with InferScale and the Mem0 baseline on every model
 bash scripts/full_run.sh
 ```
 
+Run the Llama prompt-injection baseline with Jasper retrieval at *k* = 100, 200, and 400.
+
+```bash
+bash scripts/full_run_jasper_prompt_injection.sh
+```
+
 Measure multi-user serving throughput:
 
 ```bash
@@ -39,10 +45,16 @@ bash scripts/full_throughput_cpu_store.sh
 ### Judging
 
 A local Gemma judge, `google/gemma-2-9b-it`, grades the answers.
-vLLM serves it on the same GPU, so start it after the answer runs finish:
+Set `manifest` in <RepoFile path="configs/launch/memory-judge.json" /> to the answer launch's `${BENCHMARK_RESULTS_ROOT}/launches/<launch>/manifest.json` path.
+After the answer runs finish, start the judge on the same GPU and leave it running in that terminal.
 
 ```bash
 bash scripts/serve_vllm.sh
+```
+
+Run the judging script in a second terminal.
+
+```bash
 bash scripts/judge.sh
 ```
 
@@ -74,10 +86,10 @@ bash scripts/rag/precompute_kv.sh
 bash scripts/rag/full_run.sh
 ```
 
-Then judge the answers:
+Set `manifest` in <RepoFile path="configs/launch/rag-judge.json" /> to the RAG answer launch's `manifest.json`.
+Start the judge server as described above and run the RAG judging script in a second terminal.
 
 ```bash
-bash scripts/serve_vllm.sh
 bash scripts/rag/judge.sh
 ```
 

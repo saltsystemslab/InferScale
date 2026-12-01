@@ -42,11 +42,6 @@ Judging uses a local Gemma judge served by vLLM on the same GPU, so start it aft
 
 ```bash
 bash scripts/serve_vllm.sh
-```
-
-Judge the results:
-
-```bash
 bash scripts/judge.sh
 ```
 
@@ -100,7 +95,6 @@ Before timing, the arm warms the cache: it clears LMCache, then sends the scaffo
 The memory benchmark and the TTFT race warm each conversation's fact catalog; the throughput benchmark warms the used conversations before each measured batch; the RAG benchmark warms the whole corpus once.
 Warm-up time and the resulting cache size are setup metrics (`lmcache_warm_time_ms`, `lmcache_warm_prompts`, `lmcache_warm_tokens`, `lmcache_cpu_cache_mb`), never part of a latency.
 
-Each prompt is laid out as `header + sep + unit_1 + sep + ... + sep + unit_n + sep + footer + question`, with `sep = tokenizer.encode(" # # ")[1:]` exactly as LMCache derives it; the engine's own separator is checked at startup.
 LMCache matches the header and every unit, so `lmcache_expected_matched_tokens` is the header plus every separator-and-unit pair, and `lmcache_matched_tokens` is what the connector reported; `lmcache_load_time_ms` is the worker time spent loading and blending, and `lmcache_engine_time_to_first_token_ms` is vLLM's own TTFT.
 `kv_memory_tokens` includes the separators, so the arm's prompts are a few tokens longer than the prompt-injection baseline's.
 

@@ -1,15 +1,11 @@
 from __future__ import annotations
 
 import gc
-import logging
-import time
 from typing import Any
 
 from ..types import EncodingPlan, KVChunk, ScaffoldChunks, ScaffoldTokens
 from .rope import capture_pre_rope, extract_cos_sin_from_model, rotate_pre_rope_k
 from .tokenization import encode_text_no_special
-
-logger = logging.getLogger(__name__)
 
 KV_DTYPE_ALIASES = {
     "bfloat16": "bfloat16",
@@ -294,18 +290,9 @@ def load_encoder_tokenizer(model: str) -> Any:
 
 
 def _load_hf_model_and_tokenizer(*, model: str, dtype: Any, device: str) -> tuple[Any, Any]:
-    import torch
     from transformers import AutoModelForCausalLM
 
-    logger.info("Loading pre-RoPE encoder model=%s device=%s", model, device)
-    started = time.perf_counter()
     tokenizer = load_encoder_tokenizer(model)
     hf_model = AutoModelForCausalLM.from_pretrained(model, dtype=dtype, device_map={"": device})
     hf_model.eval()
-    logger.info(
-        "Loaded pre-RoPE encoder model=%s in %.1fs gpu_gb=%.1f",
-        model,
-        time.perf_counter() - started,
-        torch.cuda.memory_allocated() / 1e9,
-    )
     return tokenizer, hf_model

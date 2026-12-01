@@ -34,7 +34,7 @@ def build_kv_transfer_config(
     connector_module: str,
     namespace: str,
     default_user_id: str | None = "default",
-    log_memory_hits: bool = True,
+    log_memory_hits: bool = False,
     store_backend: str = DEFAULT_KV_STORE_BACKEND,
     num_staging_slots: int = DEFAULT_KV_STAGING_SLOTS,
 ) -> dict[str, Any]:

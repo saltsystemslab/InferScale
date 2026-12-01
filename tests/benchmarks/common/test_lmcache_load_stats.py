@@ -17,10 +17,7 @@ def test_snapshot_keeps_the_largest_match_per_request_and_sums_load_time() -> No
     stats.record_load_time(2.0)
 
     assert stats.snapshot() == {
-        "requests_seen": 2,
-        "requests_matched": 1,
         "tokens_matched": 40,
-        "load_calls": 2,
         "load_time_ms": 3.5,
         "matched_tokens": {"3": 40, "4": 0},
     }
@@ -34,10 +31,7 @@ def test_reset_clears_everything() -> None:
     stats.reset()
 
     assert stats.snapshot() == {
-        "requests_seen": 0,
-        "requests_matched": 0,
         "tokens_matched": 0,
-        "load_calls": 0,
         "load_time_ms": 0.0,
         "matched_tokens": {},
     }
@@ -50,4 +44,4 @@ def test_module_functions_share_one_instance() -> None:
     assert snapshot_load_stats()["tokens_matched"] == 5
 
     reset_load_stats()
-    assert snapshot_load_stats()["requests_seen"] == 0
+    assert snapshot_load_stats()["matched_tokens"] == {}

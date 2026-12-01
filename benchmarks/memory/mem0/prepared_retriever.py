@@ -41,9 +41,6 @@ class PreparedMem0Retriever:
             jasper_effective_beam_width=store_metrics.jasper_effective_beam_width,
         )
 
-    def log_cache_stats(self) -> None:
-        self.built.log_cache_stats(self.sample_id)
-
     def close(self) -> None:
         self.built.close()
 

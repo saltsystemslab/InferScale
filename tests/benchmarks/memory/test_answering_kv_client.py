@@ -443,7 +443,7 @@ def test_connector_reads_composed_memory_from_a_gpu_store_whatever_the_chunk_sto
         "kv_connector_module_path": "inferscale.v1.kv.connector",
         "kv_connector_extra_config": {
             "memory_namespace": client.namespace,
-            "log_memory_hits": True,
+            "log_memory_hits": False,
             "memory_store_backend": "gpu",
             "num_staging_slots": 4,
             "default_user_id": client.active_user_id,

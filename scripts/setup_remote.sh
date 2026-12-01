@@ -69,22 +69,12 @@ if [[ "${CUDA_VERSION}" != 12.8* ]]; then
   echo "warning: This script pins cu128 wheels." >&2
 fi
 
-PYTHON_VERSION="$(python3 - <<'PY'
+python3 - <<'PY'
 import sys
-print(f"{sys.version_info.major}.{sys.version_info.minor}")
+
+if not (3, 10) <= sys.version_info[:2] < (3, 14):
+    raise SystemExit(f"vLLM 0.19.1 requires Python >=3.10,<3.14; found {sys.version.split()[0]}.")
 PY
-)"
-PYTHON_MAJOR="${PYTHON_VERSION%%.*}"
-PYTHON_MINOR="${PYTHON_VERSION#*.}"
-if ((
-  PYTHON_MAJOR < 3 ||
-  (PYTHON_MAJOR == 3 && PYTHON_MINOR < 10) ||
-  PYTHON_MAJOR > 3 ||
-  (PYTHON_MAJOR == 3 && PYTHON_MINOR >= 14)
-)); then
-  echo "error: vLLM 0.19.1 requires Python >=3.10,<3.14; found Python ${PYTHON_VERSION}." >&2
-  exit 1
-fi
 
 python3 -m venv "${VENV_DIR}"
 . "${VENV_DIR}/bin/activate"
@@ -100,15 +90,12 @@ python -m pip install -c "${CONSTRAINTS_FILE}" torch torchvision torchaudio --in
 python -m pip install -c "${CONSTRAINTS_FILE}" -e ".[dev,jasper]"
 python -m pip install -c "${CONSTRAINTS_FILE}" vllm accelerate hf_transfer lmcache --extra-index-url "${PYTORCH_INDEX}"
 
-# LMCache's wheels carry kernels only for datacenter GPUs up to B200 (sm_100),
-# so its CUDA ops are rebuilt from the source release for this machine's GPU,
-# against the installed torch and with the build tools LMCache's release names.
+# Build LMCache kernels for the local GPU and installed PyTorch.
 LMCACHE_CUDA_ARCH="$(python -c 'import torch; print("%d.%d" % torch.cuda.get_device_capability())')"
 python -m pip install ninja "packaging>=24.2" "setuptools>=77.0.3,<81" "setuptools_scm>=8" wheel
 TORCH_CUDA_ARCH_LIST="${LMCACHE_CUDA_ARCH}" python -m pip install -c "${CONSTRAINTS_FILE}" \
   --no-binary lmcache --no-build-isolation --no-deps --force-reinstall lmcache
 
-# Jasper's graph segment size is a compile-time constant; set it from the setup JSON.
 python3 - "${JASPER_VECTORS_PER_SEGMENT_LOG2}" <<'PY'
 import re
 import sys
@@ -154,10 +141,6 @@ print("vllm:", vllm.__version__)
 print("lmcache:", version("lmcache"))
 PY
 
-# Timed runs consume immutable Mem0 fact catalogs, so extraction is part of
-# setup: scripts/extract_facts.sh serves each answer model on a temporary
-# local vLLM server and runs the bounded preembed protocol against it.
-# Set extract_facts=false in the setup JSON to defer extraction.
 if [[ "${SKIP_EXTRACTION:-0}" != "1" ]]; then
   # shellcheck source=scripts/launch.sh
   source "${SCRIPT_DIR}/launch.sh"

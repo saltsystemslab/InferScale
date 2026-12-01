@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import logging
 from collections.abc import Iterable
 from typing import Any
 
 from ..units import bytes_to_mb
 from .memory_store import GPUMemoryStore, UserMemory, kv_nbytes, tensor_nbytes
-
-logger = logging.getLogger(__name__)
 
 
 class PackedGPUMemoryStore(GPUMemoryStore):
@@ -59,9 +56,6 @@ class PackedGPUMemoryStore(GPUMemoryStore):
                 tensor_nbytes(tensor) for tensor in index_tensors
             )
             self._packed = True
-        logger.info(
-            "Packed %d GPU memory chunks across %d layers.", len(memories), len(layer_names)
-        )
 
     def build_device_row_map(self, stable_id_items: Iterable[tuple[int, str]]) -> Any:
         with self._lock:

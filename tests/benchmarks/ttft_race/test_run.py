@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import shutil
 import subprocess
@@ -61,9 +60,6 @@ def test_measure_runs_one_benchmark_cell_and_keeps_the_questions_after_warmup(
                 embedding_time_ms=0.0, search_time_ms=0.0, total_time_ms=0.0
             )
 
-        def log_cache_stats(self) -> None:
-            pass
-
         def close(self) -> None:
             pass
 
@@ -120,13 +116,8 @@ def test_measure_runs_one_benchmark_cell_and_keeps_the_questions_after_warmup(
         sys, "argv", ["run", "measure", "--mode", mode, "--out", str(out), "--questions", "2"]
     )
 
-    connector_log = logging.getLogger("inferscale.v1.kv.connector")
-    info_enabled = connector_log.isEnabledFor(logging.INFO)
-
     race.main()
 
-    # The connector logs every injection at INFO, inside the timed window of one side only.
-    assert connector_log.isEnabledFor(logging.INFO) == info_enabled
     (config,) = configs
     assert (config.answer_backend, config.vector_backend) == (answer_backend, vector_backend)
     assert (config.top_k, config.context_window) == (100, context_window)

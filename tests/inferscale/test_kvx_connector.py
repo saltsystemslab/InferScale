@@ -243,20 +243,13 @@ def test_user_whose_memory_does_not_prefix_the_prompt_fails_routing(
 
 
 def test_load_after_a_native_prefix_hit_targets_the_blocks_behind_the_cached_ones(
-    kv: SimpleNamespace, caplog: pytest.LogCaptureFixture
+    kv: SimpleNamespace,
 ) -> None:
     connector = scheduled(scheduler(kv), computed_tokens=4)
 
-    with caplog.at_level(logging.INFO, logger="inferscale.v1.kv.connector"):
-        caplog.clear()
-        metadata = connector.build_connector_meta(step(new={"req-1": [10, 11, 12]}))
+    metadata = connector.build_connector_meta(step(new={"req-1": [10, 11, 12]}))
 
     assert loads(metadata) == [("alice", slots_of(11), 4, 4, "req-1")]
-    assert [record.getMessage() for record in caplog.records] == [
-        "Partial native prefix hit: skipping 4 cached tokens (1 blocks) "
-        "before injecting 4 memory tokens for user alice",
-        "Built connector metadata for 1 memory loads",
-    ]
 
 
 def test_new_request_that_does_not_expose_its_cached_front_blocks_is_rejected(
@@ -311,7 +304,7 @@ def worker_load(user_id: str, num_tokens: int = 1, skip_tokens: int = 0, slots: 
 
 
 def worker(kv: SimpleNamespace, store: RecordingStore, worker_loads: list[Any]) -> Any:
-    connector = build_connector(kv, store, log_memory_hits=False)
+    connector = build_connector(kv, store)
     metadata = kv.connector_metadata.MemoryConnectorMetadata()
     metadata.loads.extend(worker_loads)
     connector.bind_connector_metadata(metadata)

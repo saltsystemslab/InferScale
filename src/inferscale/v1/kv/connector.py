@@ -76,15 +76,9 @@ class MemoryKVConnector(KVConnectorBase_V1):
             ),
         )
         self._default_user_id = extra_config(transfer_config, "default_user_id")
-        self._log_memory_hits = bool(extra_config(transfer_config, "log_memory_hits", True))
+        self._log_memory_hits = bool(extra_config(transfer_config, "log_memory_hits", False))
         self._pending_matches: dict[str, _PendingMatch] = {}
         self._scheduled_loads: dict[str, _ScheduledLoad] = {}
-        logger.info(
-            "MemoryKVConnector initialized role=%s namespace=%s block_size=%d",
-            role,
-            namespace,
-            self._block_size,
-        )
 
     def get_num_new_matched_tokens(
         self, request: Request, num_computed_tokens: int
@@ -95,40 +89,28 @@ class MemoryKVConnector(KVConnectorBase_V1):
         user_id = extract_user_id(request, self._default_user_id)
         if user_id is None:
             return 0, False
-        match = self._try_match_user(user_id, prompt_token_ids)
-        if match is None:
+        aligned_tokens = self._matched_prefix_length(user_id, prompt_token_ids)
+        if aligned_tokens == 0:
             raise RuntimeError(
                 f"Memory routing failed: user_id={user_id!r} request_id={request.request_id!r}."
             )
-        aligned_tokens, raw_memory_tokens = match
         new_tokens = aligned_tokens - num_computed_tokens
         if new_tokens <= 0:
             load_stats.record_native_covered(str(request.request_id))
             return 0, False
-        natively_cached_tokens = int(num_computed_tokens)
-        self._pending_matches[request.request_id] = _PendingMatch(user_id, natively_cached_tokens)
-        self._log_hit(
-            "Memory hit user=%s aligned_tokens=%d raw_tokens=%d new_tokens=%d",
-            user_id,
-            aligned_tokens,
-            raw_memory_tokens,
-            new_tokens,
-        )
+        self._pending_matches[request.request_id] = _PendingMatch(user_id, num_computed_tokens)
         return new_tokens, False
 
-    def _try_match_user(self, user_id: str, prompt_token_ids: list[int]) -> tuple[int, int] | None:
+    def _matched_prefix_length(self, user_id: str, prompt_token_ids: list[int]) -> int:
         memory = self._memory_store.peek_user_memory(user_id)
         if memory is None or memory.token_ids is None:
-            return None
+            return 0
         num_memory_tokens = len(memory.token_ids)
         if len(prompt_token_ids) <= num_memory_tokens:
-            return None
+            return 0
         if prompt_token_ids[:num_memory_tokens] != memory.token_ids:
-            return None
-        aligned_tokens = align_to_block_size(num_memory_tokens, self._block_size)
-        if aligned_tokens <= 0:
-            return None
-        return aligned_tokens, num_memory_tokens
+            return 0
+        return align_to_block_size(num_memory_tokens, self._block_size)
 
     def update_state_after_alloc(
         self, request: Request, blocks: KVCacheBlocks, num_external_tokens: int
@@ -146,13 +128,6 @@ class MemoryKVConnector(KVConnectorBase_V1):
             return
         self._scheduled_loads[request.request_id] = _ScheduledLoad(
             str(user_id), int(num_external_tokens), skip_tokens
-        )
-        logger.debug(
-            "Scheduled memory load req=%s user=%s tokens=%d skip=%d",
-            request.request_id,
-            user_id,
-            num_external_tokens,
-            skip_tokens,
         )
 
     def request_finished(
@@ -182,8 +157,6 @@ class MemoryKVConnector(KVConnectorBase_V1):
             handled.append(req_id)
         for req_id in handled:
             self._scheduled_loads.pop(req_id, None)
-        if meta.loads:
-            logger.info("Built connector metadata for %d memory loads", len(meta.loads))
         return meta
 
     def _add_new_request_load(
@@ -202,15 +175,6 @@ class MemoryKVConnector(KVConnectorBase_V1):
                 f"Request {req_id} exposes {len(block_ids)} block(s); "
                 f"expected at least {skip_blocks + num_memory_blocks} "
                 f"(skip={skip_blocks}, load={num_memory_blocks})."
-            )
-        if load.skip_tokens > 0:
-            logger.info(
-                "Partial native prefix hit: skipping %d cached tokens (%d blocks) "
-                "before injecting %d memory tokens for user %s",
-                load.skip_tokens,
-                skip_blocks,
-                load.num_tokens,
-                load.user_id,
             )
         meta.add_load(
             user_id=load.user_id,
@@ -280,15 +244,10 @@ class MemoryKVConnector(KVConnectorBase_V1):
         memory = self._memory_store.get_user_memory(load.user_id)
         if memory is None:
             raise RuntimeError(f"Memory for user {load.user_id} was not found during load.")
-        self._log_hit("Injecting %d memory tokens for user %s", load.num_tokens, load.user_id)
         inject_load(memory, load, forward_context, attn_metadata)
         load_stats.record_load(load.num_tokens, load.request_id)
-
-    def _log_hit(self, message: str, *args: Any) -> None:
         if self._log_memory_hits:
-            logger.info(message, *args)
-        else:
-            logger.debug(message, *args)
+            logger.info("Injected %d memory tokens for user %s", load.num_tokens, load.user_id)
 
     def wait_for_layer_load(self, layer_name: str) -> None:
         del layer_name
@@ -306,13 +265,7 @@ class MemoryKVConnector(KVConnectorBase_V1):
         return
 
     def shutdown(self) -> None:
-        stats = self._memory_store.get_stats()
-        logger.info(
-            "MemoryKVConnector shutting down: users=%d tokens=%d gpu_mb=%.1f",
-            stats.get("num_users", 0),
-            stats.get("total_tokens", 0),
-            stats.get("total_gpu_mb", 0.0),
-        )
+        return
 
 
 __all__ = ["MemoryKVConnector", "reset_load_stats", "snapshot_load_stats"]

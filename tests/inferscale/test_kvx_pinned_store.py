@@ -123,14 +123,12 @@ def payload_bytes(tokens: int, layers: int = 2) -> int:
 
 
 def test_registration_copies_every_layer_to_pinned_host_memory_and_waits_for_it(
-    fake_torch: Any, caplog: pytest.LogCaptureFixture
+    fake_torch: Any,
 ) -> None:
     store = CpuPinnedMemoryStore(num_staging_slots=2)
     source = gpu_kv(fake_torch.journal, tokens=3)
 
-    with caplog.at_level(logging.DEBUG, logger="inferscale.v1.kv.pinned_memory_store"):
-        caplog.clear()
-        store.add_user_memory("u0", source, num_tokens=3, token_ids=(1, 2, 3))
+    store.add_user_memory("u0", source, num_tokens=3, token_ids=(1, 2, 3))
 
     assert fake_torch.journal == [
         "allocate pinned host",
@@ -144,10 +142,6 @@ def test_registration_copies_every_layer_to_pinned_host_memory_and_waits_for_it(
     assert host.kv_by_layer_host["layer.1"].shape == (2, 3, 1, 8)
     assert host.kv_by_layer_host["layer.1"].dtype == "float16"
     assert (host.num_tokens, host.token_ids, host.nbytes) == (3, [1, 2, 3], payload_bytes(3))
-    megabytes = payload_bytes(3) / MB
-    assert [record.getMessage() for record in caplog.records] == [
-        f"Stored pinned-host memory for user u0: 3 tokens, 2 layers, {megabytes:.1f} MB"
-    ]
 
 
 def test_prefetch_copies_every_layer_on_the_copy_stream_between_the_timing_events(

@@ -88,9 +88,6 @@ class Retriever:
         self.pipeline.events.append(("search", self.sample.sample_id, query, top_k))
         return [_fact(self.sample.sample_id).to_search_hit(1)], RetrievalMetrics(1.0, 2.0, 3.0)
 
-    def log_cache_stats(self) -> None:
-        self.pipeline.events.append(("log_cache_stats", self.sample.sample_id))
-
     def close(self) -> None:
         self.pipeline.events.append(("retriever_close", self.sample.sample_id))
 

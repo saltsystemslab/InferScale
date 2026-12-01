@@ -9,7 +9,6 @@ from library_fakes import FakeTokenizer
 from benchmarks.common.lmcache import runtime
 from benchmarks.common.lmcache.config import LMCacheConfig
 from benchmarks.common.lmcache.runtime import WarmupStats
-from benchmarks.common.lmcache.segments import separator_token_ids
 from benchmarks.rag import answer_lmcache
 from benchmarks.rag.answer_lmcache import RagLMCacheBlendAnswerClient
 from benchmarks.rag.config import RagBenchConfig
@@ -51,7 +50,9 @@ def blending(monkeypatch, engine):
     monkeypatch.setattr(engine, "generate", generate_and_record)
     monkeypatch.setattr(answer_lmcache, "register_model", lambda llm: events.append("register"))
     monkeypatch.setattr(
-        answer_lmcache, "lmcache_separator", lambda: separator_token_ids(FakeTokenizer(), " # # ")
+        answer_lmcache,
+        "lmcache_separator",
+        lambda: FakeTokenizer().encode(" # # ", add_special_tokens=False),
     )
     monkeypatch.setattr(answer_lmcache, "kv_bytes_per_token", lambda: 2)
     monkeypatch.setattr(runtime, "cpu_cache_usage_bytes", lambda: 4096)

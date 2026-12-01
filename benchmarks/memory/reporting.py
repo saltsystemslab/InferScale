@@ -135,10 +135,6 @@ def accuracy_bin_rows(
     ]
 
 
-def judged_rows_missing_tokens(rows: Iterable[dict[str, Any]]) -> int:
-    return sum(1 for row in rows if _is_judged(row) and not _has_token_count(row))
-
-
 def _is_judged(row: dict[str, Any]) -> bool:
     return row.get("judge_correct") in {0, 1}
 

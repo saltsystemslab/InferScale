@@ -213,7 +213,7 @@ def test_gpu_memory_is_measured_while_the_composed_memory_is_still_registered(kv
     assert answer.metrics["kv_store_gpu_mb"] == 12.5
 
 
-def test_answer_metrics_exclude_parity_check_and_registry_handoff_from_latency(kv_serving):
+def test_answer_latency_counts_the_registry_handoff_and_leaves_out_the_parity_check(kv_serving):
     client = started_client(kv_serving)
     chunks = kv_serving.corpus.chunks[:3]
     hits = hits_for(*(chunk.chunk_id for chunk in chunks))
@@ -238,11 +238,11 @@ def test_answer_metrics_exclude_parity_check_and_registry_handoff_from_latency(k
         "kv_recomputed_memory_tail_tokens": 3,
         "retrieved_chunk_count": 3,
         "answer_generate_time_ms": 250.0,
-        "answer_total_time_ms": 99250.0 - 2000.0,
+        "answer_total_time_ms": 99250.0 - 1000.0,
         "kv_engine_time_to_first_token_ms": 12.0,
-        "answer_time_to_first_token_ms": 99000.0 - 2000.0 + 12.0,
-        "query_to_answer_ms": 99750.0 - 2000.0,
-        "query_to_first_token_ms": 99500.0 - 2000.0 + 12.0,
+        "answer_time_to_first_token_ms": 99000.0 - 1000.0 + 12.0,
+        "query_to_answer_ms": 99750.0 - 1000.0,
+        "query_to_first_token_ms": 99500.0 - 1000.0 + 12.0,
         "kv_store_gpu_mb": 12.5,
     }
     assert list(answer.metrics) == [

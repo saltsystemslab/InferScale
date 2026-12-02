@@ -30,7 +30,7 @@ ENCODE_CHUNK_S = 1.5
 ENCODE_SCAFFOLD_PART_S = 4.0
 ENGINE_TTFT_MS = 12.0
 INDEX_REPORTED_SEARCH_MS = 0.5
-PREPARATION_MS = (FETCH_S + TOKENIZE_QUERY_S + COMPOSE_S) * 1000
+PREPARATION_MS = (FETCH_S + TOKENIZE_QUERY_S + COMPOSE_S + REGISTRATION_S) * 1000
 RETRIEVAL_MS = (EMBED_QUERY_S + INDEX_SEARCH_S) * 1000
 QUESTION = "Who has a cat named Miso?"
 
@@ -186,7 +186,7 @@ def timings(metrics: dict[str, Any]) -> dict[str, float]:
     return {name: value for name, value in metrics.items() if name.endswith("_ms")}
 
 
-def test_registration_time_is_reported_but_excluded_from_every_latency(serving_facade) -> None:
+def test_registration_time_is_reported_and_counted_in_every_latency(serving_facade) -> None:
     result = serving_facade.query(QUESTION)
 
     assert timings(result.metrics) == {

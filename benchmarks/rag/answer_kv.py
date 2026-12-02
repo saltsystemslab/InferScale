@@ -118,7 +118,6 @@ class RagKvAnswerClient(RagEngineClient):
             output = self._generate(prompt)
         finally:
             remove_user_memory(self.namespace, self.active_user_id)
-        bookkeeping_ms = verify_ms + store_write_ms
         metrics: dict[str, Any] = {
             "kv_memory_tokens": len(passages.token_ids),
             "kv_fetch_time_ms": passages.fetch_ms,
@@ -138,7 +137,7 @@ class RagKvAnswerClient(RagEngineClient):
                 request_started=request_started,
                 query_started_at=query_started_at,
                 engine_ttft_key="kv_engine_time_to_first_token_ms",
-                excluded_ms=bookkeeping_ms,
+                excluded_ms=verify_ms,
             ),
             "kv_store_gpu_mb": registered_gpu_mb,
         }

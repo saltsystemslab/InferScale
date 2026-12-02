@@ -555,7 +555,7 @@ def test_precompute_time_covers_encoding_and_its_statistics(harness: Harness) ->
     assert metrics["kv_precomputed_layers"] == 2
 
 
-def test_answer_times_composition_verification_and_registration_separately(
+def test_answer_latency_counts_registration_and_leaves_out_verification(
     harness: Harness,
 ) -> None:
     sample = _sample()
@@ -572,8 +572,7 @@ def test_answer_times_composition_verification_and_registration_separately(
         )
     )
     register_ms = len(LAYERS) * REGISTER_LAYER_MS
-    before_generation_ms = _query_building_ms(sample) + compose_ms + verify_ms + register_ms
-    bookkeeping_ms = verify_ms + register_ms
+    counted_before_generation_ms = _query_building_ms(sample) + compose_ms + register_ms
     assert verify_ms > 0
     assert metrics["kv_compose_time_ms"] == pytest.approx(compose_ms)
     assert metrics["kv_verify_time_ms"] == pytest.approx(verify_ms)
@@ -581,10 +580,10 @@ def test_answer_times_composition_verification_and_registration_separately(
     assert metrics["answer_generate_time_ms"] == pytest.approx(GENERATE_MS)
     assert metrics["kv_engine_time_to_first_token_ms"] == ENGINE_TTFT_MS
     assert metrics["answer_time_to_first_token_ms"] == pytest.approx(
-        before_generation_ms - bookkeeping_ms + ENGINE_TTFT_MS
+        counted_before_generation_ms + ENGINE_TTFT_MS
     )
     assert metrics["answer_total_time_ms"] == pytest.approx(
-        before_generation_ms - bookkeeping_ms + GENERATE_MS
+        counted_before_generation_ms + GENERATE_MS
     )
     assert "query_to_answer_ms" not in metrics
     assert "query_to_first_token_ms" not in metrics
@@ -604,7 +603,8 @@ def test_latency_is_measured_from_the_start_times_the_caller_passes(harness: Har
     ).metrics
 
     compose_ms = FETCH_CHUNKS_MS + COMPOSE_MS
-    after_request_start_ms = 30 + _query_building_ms(sample) + compose_ms
+    register_ms = len(LAYERS) * REGISTER_LAYER_MS
+    after_request_start_ms = 30 + _query_building_ms(sample) + compose_ms + register_ms
     assert metrics["answer_time_to_first_token_ms"] == pytest.approx(
         after_request_start_ms + ENGINE_TTFT_MS
     )

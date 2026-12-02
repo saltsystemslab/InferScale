@@ -11,7 +11,7 @@ const stats: { value: string; label: ReactNode }[] = [
     value: '1.7-2.2×',
     label: (
       <>
-        faster query-to-first-token than Mem0 at <i>k=50</i>
+        faster query-to-first-token than Mem0 at <i>k</i>&nbsp;=&nbsp;50
       </>
     ),
   },
@@ -20,7 +20,7 @@ const stats: { value: string; label: ReactNode }[] = [
     value: '60.3%',
     label: (
       <>
-        LoCoMo accuracy at <i>k</i> = 50 on Llama-3.1-8B versus 63.3% baselines
+        LoCoMo accuracy at <i>k</i>&nbsp;=&nbsp;50 on Llama-3.1-8B versus Mem0's&nbsp;63.3%
       </>
     ),
   },

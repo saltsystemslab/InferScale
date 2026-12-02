@@ -156,7 +156,7 @@ class KVAnswerClient:
                     request_started=request_started,
                     query_started_at=query_started_at,
                     engine_ttft_key="kv_engine_time_to_first_token_ms",
-                    excluded_ms=verify_ms + store_write_ms,
+                    excluded_ms=verify_ms,
                 ),
                 "kv_store_gpu_mb": namespace_stats(self.namespace).get("total_gpu_mb", 0.0),
                 "kv_store_host_mb": _host_store_mb(composer),

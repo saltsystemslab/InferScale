@@ -448,10 +448,9 @@ def _answer_metrics(
     retrieved_count: int,
     block_size: int,
 ) -> dict[str, Any]:
-    excluded_ms = registration_ms
     generate_started = output.started_at
     finished = output.finished_at
-    prep_ms = max(0.0, (generate_started - request_started) * 1000 - excluded_ms)
+    prep_ms = (generate_started - request_started) * 1000
     metrics: dict[str, Any] = {
         "kv_memory_tokens": memory.num_tokens,
         "kv_fetch_time_ms": fetch_ms,
@@ -465,13 +464,12 @@ def _answer_metrics(
         "kv_recomputed_memory_tail_tokens": memory.recomputed_tail_tokens,
         "retrieved_chunk_count": retrieved_count,
         "answer_generate_time_ms": (finished - generate_started) * 1000,
-        "answer_total_time_ms": max(0.0, (finished - request_started) * 1000 - excluded_ms),
+        "answer_total_time_ms": (finished - request_started) * 1000,
         "kv_engine_time_to_first_token_ms": output.ttft_ms,
         "answer_time_to_first_token_ms": prep_ms + output.ttft_ms,
     }
     if query_started_at is not None:
-        metrics["query_to_answer_ms"] = max(0.0, (finished - query_started_at) * 1000 - excluded_ms)
-        metrics["query_to_first_token_ms"] = (
-            max(0.0, (generate_started - query_started_at) * 1000 - excluded_ms) + output.ttft_ms
-        )
+        retrieval_and_prep_ms = (generate_started - query_started_at) * 1000
+        metrics["query_to_answer_ms"] = (finished - query_started_at) * 1000
+        metrics["query_to_first_token_ms"] = retrieval_and_prep_ms + output.ttft_ms
     return metrics

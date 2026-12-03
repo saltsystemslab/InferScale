@@ -1,7 +1,7 @@
 # InferScale: GPU-Native KV Injection for Personalized LLM Serving
 
 [![Website](https://img.shields.io/badge/Website-blue)](https://saltsystemslab.github.io/InferScale/)
-[![arXiv](https://img.shields.io/badge/System_Paper-2026-blue.svg)](https://arxiv.org/abs/2607.27090)
+[![arXiv](https://img.shields.io/badge/Systems_Paper-2026-blue.svg)](https://arxiv.org/abs/2607.27090)
 [![GitHub Repo stars](https://img.shields.io/github/stars/saltsystemslab/inferscale?style=social)](https://github.com/saltsystemslab/inferscale)
 
 ### About
